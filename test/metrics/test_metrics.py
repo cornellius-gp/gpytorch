@@ -19,6 +19,16 @@ from gpytorch.metrics import (  # average_coverage_error,
 from gpytorch.models import ExactGP
 
 
+class TestQuantileCoverageError(unittest.TestCase):
+    def test_high_quantile_uses_finite_normal_bounds(self):
+        prediction = MultivariateNormal(torch.zeros(2, dtype=torch.float64), torch.eye(2, dtype=torch.float64))
+        for quantile, outlier in ((95.0, 3.0), (99.999999, 6.0), (math.nextafter(100.0, 0.0), 10.0)):
+            with self.subTest(quantile=quantile):
+                targets = torch.tensor([0.0, outlier], dtype=torch.float64)
+                error = quantile_coverage_error(prediction, targets, quantile=quantile)
+                self.assertAlmostEqual(error.item(), quantile / 100 - 0.5, places=7)
+
+
 class ExactGPModel(ExactGP):
     def __init__(self, train_x, train_y, likelihood):
         super().__init__(train_x, train_y, likelihood)

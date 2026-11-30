@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from math import pi
+from statistics import NormalDist
 
 import torch
 
@@ -101,8 +102,9 @@ def quantile_coverage_error(
     if quantile <= 0 or quantile >= 100:
         raise NotImplementedError("Quantile must be between 0 and 100")
     combine_dim = -2 if isinstance(pred_dist, MultitaskMultivariateNormal) else -1
-    standard_normal = torch.distributions.Normal(loc=0.0, scale=1.0)
-    deviation = standard_normal.icdf(torch.as_tensor(0.5 + 0.5 * (quantile / 100)))
+    # Use the lower tail so the inverse CDF input does not round to one near 100%.
+    lower_tail = (100.0 - quantile) / 200.0
+    deviation = -NormalDist().inv_cdf(lower_tail)
     lower = pred_dist.mean - deviation * pred_dist.stddev
     upper = pred_dist.mean + deviation * pred_dist.stddev
     n_samples_within_bounds = ((test_y > lower) * (test_y < upper)).sum(combine_dim)
