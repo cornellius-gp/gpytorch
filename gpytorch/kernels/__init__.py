@@ -7,6 +7,7 @@ from .additive_structure_kernel import AdditiveStructureKernel
 from .arc_kernel import ArcKernel
 from .constant_kernel import ConstantKernel
 from .cosine_kernel import CosineKernel
+from .cubic_spline_kernel import CubicSplineKernel
 from .cylindrical_kernel import CylindricalKernel
 from .distributional_input_kernel import DistributionalInputKernel
 from .gaussian_symmetrized_kl_kernel import GaussianSymmetrizedKLKernel
@@ -49,6 +50,7 @@ __all__ = [
     "CylindricalKernel",
     "MultiDeviceKernel",
     "CosineKernel",
+    "CubicSplineKernel",
     "DistributionalInputKernel",
     "GaussianSymmetrizedKLKernel",
     "GibbsKernel",
