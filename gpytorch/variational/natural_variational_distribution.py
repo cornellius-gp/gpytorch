@@ -17,6 +17,8 @@ class _NaturalVariationalDistribution(_VariationalDistribution, abc.ABC):
     natural gradients with respect to its parameters.
     """
 
+    has_pseudo_point_support: bool = True
+
 
 class NaturalVariationalDistribution(_NaturalVariationalDistribution):
     r"""A multivariate normal :obj:`~gpytorch.variational._VariationalDistribution`,

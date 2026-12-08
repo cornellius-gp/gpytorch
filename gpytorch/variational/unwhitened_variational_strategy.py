@@ -23,7 +23,6 @@ from .. import settings
 from ..distributions import MultivariateNormal
 from ..utils.memoize import add_to_cache, cached
 from ._variational_strategy import _VariationalStrategy
-from .cholesky_variational_distribution import CholeskyVariationalDistribution
 
 
 class UnwhitenedVariationalStrategy(_VariationalStrategy):
@@ -69,35 +68,28 @@ class UnwhitenedVariationalStrategy(_VariationalStrategy):
     @property
     @cached(name="pseudo_points_memo")
     def pseudo_points(self) -> tuple[Tensor, Tensor]:
-        # TODO: implement for other distributions
         # retrieve the variational mean, m and covariance matrix, S.
-        if not isinstance(self._variational_distribution, CholeskyVariationalDistribution):
-            raise NotImplementedError(
-                "Only CholeskyVariationalDistribution has pseudo-point support currently, "
-                f"but your _variational_distribution is a {type(self._variational_distribution).__name__}"
-            )
-
-        # retrieve the variational mean, m and covariance matrix, S.
-        var_cov_root = TriangularLinearOperator(self._variational_distribution.chol_variational_covar)
-        var_cov = CholLinearOperator(var_cov_root)
-        var_mean = self.variational_distribution.mean  # .unsqueeze(-1)
-        if var_mean.shape[-1] != 1:
-            var_mean = var_mean.unsqueeze(-1)
+        var_mean, var_cov = self._variational_distribution.pseudo_point_moments()
+        var_mean = var_mean.unsqueeze(-1)
 
         # R = K - S
         Kmm = self.model.covar_module(self.inducing_points)
-        res = Kmm - var_cov
-
-        cov_diff = res
+        cov_diff = Kmm - var_cov
 
         # D_a = (S^{-1} - K^{-1})^{-1} = S + S R^{-1} S
         # note that in the whitened case R = I - S, unwhitened R = K - S
         # we compute (R R^{T})^{-1} R^T S for stability reasons as R is probably not PSD.
-        eval_lhs = var_cov.to_dense()
-        eval_rhs = cov_diff.transpose(-1, -2).matmul(eval_lhs)
         inner_term = cov_diff.matmul(cov_diff.transpose(-1, -2))
-        # TODO: flag the jitter here
-        inner_solve = inner_term.add_jitter(self.jitter_val).solve(eval_rhs, eval_lhs.transpose(-1, -2))
+        if isinstance(var_cov, DiagLinearOperator):
+            var_diag = var_cov._diagonal()
+            eval_rhs = cov_diff.transpose(-1, -2).to_dense() * var_diag.unsqueeze(-2)
+            # TODO: flag the jitter here
+            inner_solve = var_diag.unsqueeze(-1) * inner_term.add_jitter(self.jitter_val).solve(eval_rhs)
+        else:
+            eval_lhs = var_cov.to_dense()
+            eval_rhs = cov_diff.transpose(-1, -2).matmul(eval_lhs)
+            # TODO: flag the jitter here
+            inner_solve = inner_term.add_jitter(self.jitter_val).solve(eval_rhs, eval_lhs.transpose(-1, -2))
         inducing_covar = var_cov + inner_solve
 
         # mean term: D_a S^{-1} m
@@ -110,12 +102,9 @@ class UnwhitenedVariationalStrategy(_VariationalStrategy):
         try:
             pseudo_target_covar = CholLinearOperator(inducing_covar.add_jitter(self.jitter_val).cholesky()).to_dense()
         except NotPSDError:
-            from linear_operator.operators import DiagLinearOperator
-
-            evals, evecs = torch.linalg.eigh(inducing_covar)
-            pseudo_target_covar = (
-                evecs.matmul(DiagLinearOperator(evals + self.jitter_val)).matmul(evecs.transpose(-1, -2)).to_dense()
-            )
+            evals, evecs = torch.linalg.eigh(inducing_covar.to_dense())
+            clamped_evals = evals.clamp_min(0.0) + self.jitter_val
+            pseudo_target_covar = (evecs * clamped_evals.unsqueeze(-2)) @ evecs.mT
 
         return pseudo_target_covar, pseudo_target_mean
 
