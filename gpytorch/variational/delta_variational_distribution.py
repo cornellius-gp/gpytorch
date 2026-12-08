@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import torch
+from linear_operator.operators import LinearOperator
+from torch import Tensor
 
 from ..distributions import Delta, Distribution, MultivariateNormal
 from ._variational_distribution import _VariationalDistribution
@@ -20,6 +22,8 @@ class DeltaVariationalDistribution(_VariationalDistribution):
     :type batch_shape: :obj:`torch.Size`, optional
     :param float mean_init_std: (Default: 1e-3) Standard deviation of gaussian noise to add to the mean initialization.
     """
+
+    has_pseudo_point_support: bool = False
 
     def __init__(
         self,
@@ -39,3 +43,9 @@ class DeltaVariationalDistribution(_VariationalDistribution):
     def initialize_variational_distribution(self, prior_dist: MultivariateNormal) -> None:
         self.variational_mean.data.copy_(prior_dist.mean)
         self.variational_mean.data.add_(torch.randn_like(prior_dist.mean), alpha=self.mean_init_std)
+
+    def pseudo_point_moments(self) -> tuple[Tensor, LinearOperator]:
+        raise NotImplementedError(
+            f"{self.__class__.__name__} does not support pseudo-point calculations because "
+            "a Delta distribution is degenerate and has no covariance matrix."
+        )

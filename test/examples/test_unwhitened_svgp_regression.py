@@ -82,7 +82,7 @@ class TestSVGPRegression(BaseTestCase, unittest.TestCase):
         mean_abs_error = torch.mean(torch.abs(train_y - test_preds) / 2)
         self.assertLess(mean_abs_error.item(), 0.014)
 
-        if distribution_cls is gpytorch.variational.CholeskyVariationalDistribution:
+        if distribution_cls.has_pseudo_point_support:
             # finally test fantasization
             # we only will check that tossing the entire training set into the model will reduce the mae
             model.likelihood = likelihood

@@ -25,6 +25,8 @@ class CholeskyVariationalDistribution(_VariationalDistribution):
     :param mean_init_std: (Default: 1e-3) Standard deviation of gaussian noise to add to the mean initialization.
     """
 
+    has_pseudo_point_support: bool = True
+
     def __init__(
         self,
         num_inducing_points: int,

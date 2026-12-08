@@ -174,13 +174,13 @@ class _VariationalStrategy(Module, ABC):
             # from here on down, we refer to the inducing points as pseudo_inputs
             pseudo_target_covar, pseudo_target_mean = self.pseudo_points
             pseudo_inputs = self.inducing_points.detach()
-            if pseudo_inputs.ndim < pseudo_target_mean.ndim:
-                pseudo_inputs = pseudo_inputs.expand(*pseudo_target_mean.shape[:-2], *pseudo_inputs.shape)
+            pseudo_batch_shape = torch.broadcast_shapes(pseudo_inputs.shape[:-2], pseudo_target_mean.shape[:-2])
+            pseudo_inputs = pseudo_inputs.expand(*pseudo_batch_shape, *pseudo_inputs.shape[-2:])
             # TODO: add flag for conditioning into SGPR after building fantasy strategy for SGPR
             new_covar_module = deepcopy(covar_module)
 
             # update inducing mean if necessary
-            pseudo_target_mean = pseudo_target_mean.squeeze() + mean_module(pseudo_inputs)
+            pseudo_target_mean = pseudo_target_mean.squeeze(-1) + mean_module(pseudo_inputs)
 
             inducing_exact_model = _BaseExactGP(
                 pseudo_inputs,
@@ -194,7 +194,7 @@ class _VariationalStrategy(Module, ABC):
             # as this model is new, we need to compute a posterior to construct the prediction strategy
             # which uses the likelihood pseudo caches
             faked_points = torch.randn(
-                *pseudo_target_mean.shape[:-2],
+                *pseudo_target_mean.shape[:-1],
                 1,
                 pseudo_inputs.shape[-1],
                 device=pseudo_inputs.device,
@@ -262,20 +262,18 @@ class _VariationalStrategy(Module, ABC):
             https://papers.nips.cc/paper/2021/hash/325eaeac5bef34937cfdc1bd73034d17-Abstract.html
         """
 
-        # currently, we only support fantasization for CholeskyVariationalDistribution and
-        # whitened / unwhitened variational strategies
+        # currently, we only support fantasization for variational distributions with pseudo-point support
+        # and whitened / unwhitened variational strategies
         if not self.has_fantasy_strategy:
             raise NotImplementedError(
                 f"No fantasy model support for {self.__class__.__name__}. "
                 "Only VariationalStrategy and UnwhitenedVariationalStrategy are currently supported."
             )
-        else:
-            from . import CholeskyVariationalDistribution  # Circular import otherwise
-
-            if not isinstance(self._variational_distribution, CholeskyVariationalDistribution):
-                raise NotImplementedError(
-                    "Fantasy models are only support for variational models with CholeskyVariationalDistribution."
-                )
+        elif not self._variational_distribution.has_pseudo_point_support:
+            raise NotImplementedError(
+                f"Fantasy models are not supported for {type(self._variational_distribution).__name__} "
+                "because it does not support pseudo-point calculations."
+            )
 
         if not isinstance(self.model.likelihood, GaussianLikelihood):
             raise NotImplementedError(
