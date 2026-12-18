@@ -23,8 +23,25 @@ from ..module import Module
 from ..priors import Prior
 
 
+_LOW_PRECISION_DTYPES = (torch.float32, torch.float16, torch.bfloat16)
+
+
+def _upcast_dtype(x1):
+    """The dtype to compute distances in (see :class:`gpytorch.settings.sq_dist_upcast`), or None."""
+    if settings.sq_dist_upcast.on() and x1.dtype in _LOW_PRECISION_DTYPES and x1.device.type != "mps":
+        return torch.float64
+    return None
+
+
 def sq_dist(x1, x2, x1_eq_x2=False):
     """Equivalent to the square of `torch.cdist` with p=2."""
+    compute_dtype = _upcast_dtype(x1)
+    if compute_dtype is not None:
+        return _sq_dist(x1.to(compute_dtype), x2.to(compute_dtype), x1_eq_x2).to(x1.dtype)
+    return _sq_dist(x1, x2, x1_eq_x2)
+
+
+def _sq_dist(x1, x2, x1_eq_x2=False):
     # TODO: use torch squared cdist once implemented: https://github.com/pytorch/pytorch/pull/25799
     adjustment = x1.mean(-2, keepdim=True)
     x1 = x1 - adjustment
@@ -54,7 +71,11 @@ def dist(x1, x2, x1_eq_x2=False):
     Equivalent to `torch.cdist` with p=2, but clamps the minimum element to 1e-15.
     """
     if not x1_eq_x2:
-        res = torch.cdist(x1, x2)
+        compute_dtype = _upcast_dtype(x1)
+        if compute_dtype is not None:
+            res = torch.cdist(x1.to(compute_dtype), x2.to(compute_dtype)).to(x1.dtype)
+        else:
+            res = torch.cdist(x1, x2)
         return res.clamp_min(1e-15)
     res = sq_dist(x1, x2, x1_eq_x2=x1_eq_x2)
     return res.clamp_min_(1e-30).sqrt_()
