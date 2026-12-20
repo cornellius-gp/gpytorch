@@ -141,6 +141,37 @@ class TestNNUtil(unittest.TestCase):
             expected_idx = torch.tensor([[0, 1, 2], [0, 2, 3]], dtype=torch.int64)
             assert torch.equal(seq_nn_idx, expected_idx)
 
+    def test_find_nn_idx_custom_k_and_noncontiguous(self):
+        # Querying with k > self.k (while k <= train_n) must succeed on sklearn.
+        train_x = torch.arange(10, dtype=torch.float32).unsqueeze(-1)
+        nn_util = NNUtil(k=3, dim=1, preferred_nnlib="sklearn")
+        nn_util.set_nn_idx(train_x)
+        nn_idx = nn_util.find_nn_idx(torch.tensor([[5.0]]), k=5)
+        self.assertEqual(nn_idx.shape, (1, 5))
+        expected = torch.tensor([[3, 4, 5, 6, 7]], dtype=torch.int64)
+        self.assertTrue(torch.equal(torch.sort(nn_idx, dim=-1)[0], expected))
+
+        # Querying with k <= train_n when train_n < self.k must succeed on sklearn.
+        nn_util_large_k = NNUtil(k=5, dim=1, preferred_nnlib="sklearn")
+        nn_util_large_k.set_nn_idx(torch.arange(3, dtype=torch.float32).unsqueeze(-1))
+        nn_idx_small = nn_util_large_k.find_nn_idx(torch.tensor([[1.0]]), k=2)
+        self.assertEqual(nn_idx_small.shape, (1, 2))
+        self.assertTrue(torch.equal(torch.sort(nn_idx_small, dim=-1)[0], torch.tensor([[0, 1]], dtype=torch.int64)))
+
+        # Non-contiguous batched tensors must work across set_nn_idx, find_nn_idx, and build_sequential_nn_idx.
+        base = torch.randn(3, 2, 6, 2)
+        non_contig_train = base.transpose(0, 1)  # shape (2, 3, 6, 2), non-contiguous
+        self.assertFalse(non_contig_train.is_contiguous())
+        non_contig_test = torch.randn(3, 2, 4, 2).transpose(0, 1)
+        self.assertFalse(non_contig_test.is_contiguous())
+
+        nn_batch = NNUtil(k=2, dim=2, batch_shape=torch.Size([2, 3]), preferred_nnlib="sklearn")
+        nn_batch.set_nn_idx(non_contig_train)
+        idx = nn_batch.find_nn_idx(non_contig_test)
+        self.assertEqual(idx.shape, (2, 3, 4, 2))
+        seq_idx = nn_batch.build_sequential_nn_idx(non_contig_train)
+        self.assertEqual(seq_idx.shape, (2, 3, 4, 2))
+
 
 if __name__ == "__main__":
     unittest.main()
