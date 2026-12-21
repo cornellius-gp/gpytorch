@@ -100,6 +100,24 @@ class TestMultivariateNormalPrior(unittest.TestCase):
             with least_used_cuda_device():
                 return self.test_multivariate_normal_prior_batch_log_prob(cuda=True)
 
+    def test_multivariate_normal_prior_expand(self):
+        mean = torch.tensor([0.0, 1.0])
+        cov = torch.eye(2)
+        prior = MultivariateNormalPrior(mean, covariance_matrix=cov)
+        expanded = prior.expand(torch.Size([3]))
+        self.assertIsInstance(expanded, MultivariateNormalPrior)
+        self.assertEqual(expanded.batch_shape, torch.Size([3]))
+        self.assertEqual(expanded.event_shape, torch.Size([2]))
+        dist = MultivariateNormal(mean, covariance_matrix=cov).expand(torch.Size([3]))
+        t = torch.tensor([[0.5, -0.5], [1.0, 2.0], [-1.0, 0.0]])
+        self.assertTrue(torch.equal(expanded.log_prob(t), dist.log_prob(t)))
+
+        # Expanding an already-batched prior to a larger batch shape
+        batched_prior = MultivariateNormalPrior(mean.repeat(2, 1), covariance_matrix=cov.repeat(2, 1, 1))
+        expanded = batched_prior.expand(torch.Size([3, 2]))
+        self.assertEqual(expanded.batch_shape, torch.Size([3, 2]))
+        self.assertEqual(expanded.event_shape, torch.Size([2]))
+
 
 if __name__ == "__main__":
     unittest.main()
