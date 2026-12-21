@@ -269,6 +269,28 @@ class max_eager_kernel_size(_value_context):
     _global_value = 512
 
 
+class sq_dist_upcast(_feature_flag):
+    r"""
+    Compute pairwise (squared) distances of single- or half-precision inputs in double precision,
+    then cast the result back to the input dtype.
+
+    Distances use the quadratic expansion :math:`\|x\|^2 + \|y\|^2 - 2 x^\top y`, which is a single
+    matrix multiply but suffers from catastrophic cancellation: its absolute error is about
+    :math:`\epsilon (\|x\|^2 + \|y\|^2)`, which can exceed the distance itself when two inputs are
+    close relative to their (mean-centered) norm. In single precision this makes stationary kernel
+    matrices (RBF, Matern, RQ, ...) on dense or near-duplicate inputs indefinite, so that Cholesky
+    fails even after jitter. Computing the expansion in double precision reduces that error by
+    about :math:`2^{29}`. The cost is a matrix multiply with :math:`d + 2` columns in double
+    precision; the rest of the computation stays in the input dtype.
+
+    Ignored on devices without double-precision support (MPS).
+
+    (Default: True)
+    """
+
+    _default = True
+
+
 class memory_efficient(_feature_flag):
     """
     Whether or not to use Toeplitz math with gridded data, grid inducing point modules
@@ -499,6 +521,7 @@ __all__ = [
     "sgpr_diagonal_correction",
     "skip_logdet_forward",
     "skip_posterior_variances",
+    "sq_dist_upcast",
     "terminate_cg_by_size",
     "trace_mode",
     "tridiagonal_jitter",
