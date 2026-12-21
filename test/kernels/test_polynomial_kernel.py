@@ -109,6 +109,19 @@ class TestPolynomialKernel(unittest.TestCase, BaseKernelTestCase):
     def create_kernel_with_prior(self, offset_prior):
         return self.create_kernel_no_ard(offset_prior=offset_prior)
 
+    def test_invalid_power(self):
+        # Negative powers give indefinite covariance matrices and fractional
+        # powers give NaNs for negative inner products, so both are rejected.
+        for power in [-1, -2, 1.5, 2.5, torch.tensor(-1), torch.tensor(1.5)]:
+            with self.assertRaises(ValueError):
+                PolynomialKernel(power=power)
+        for power in ["2", None, True]:
+            with self.assertRaises(TypeError):
+                PolynomialKernel(power=power)
+        # Non-negative integer powers (including integral floats/tensors) are accepted
+        for power in [0, 1, 2, 3, 2.0, torch.tensor(2)]:
+            PolynomialKernel(power=power)
+
     def test_prior_type(self):
         """
         Raising TypeError if prior type is other than gpytorch.priors.Prior

@@ -25,6 +25,8 @@ class PolynomialKernel(Kernel):
     * :math:`c` is an offset parameter.
 
     Args:
+        power (int):
+            The degree :math:`d` of the polynomial. Must be a non-negative integer.
         offset_prior (:class:`gpytorch.priors.Prior`):
             Prior over the offset parameter (default `None`).
         offset_constraint (Constraint, optional):
@@ -53,6 +55,14 @@ class PolynomialKernel(Kernel):
                 raise RuntimeError("Cant create a Polynomial kernel with more than one power")
             else:
                 power = power.item()
+
+        # A negative or non-integer power does not define a valid (PSD) polynomial
+        # kernel: negative powers give indefinite covariance matrices and
+        # fractional powers give NaNs for negative inner products.
+        if isinstance(power, bool) or not isinstance(power, (int, float)):
+            raise TypeError(f"Polynomial kernel power must be a non-negative integer, got {type(power).__name__}")
+        if power < 0 or not float(power).is_integer():
+            raise ValueError(f"Polynomial kernel power must be a non-negative integer, got {power}")
 
         self.power = power
 
