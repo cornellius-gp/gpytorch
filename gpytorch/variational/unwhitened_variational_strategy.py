@@ -131,9 +131,10 @@ class UnwhitenedVariationalStrategy(_VariationalStrategy):
         # If our points equal the inducing points, we're done
         if torch.equal(x, inducing_points):
             if variational_inducing_covar is None:
-                raise RuntimeError
-            else:
-                return MultivariateNormal(inducing_values, variational_inducing_covar)
+                # q(u) is a delta distribution, so q(f) = q(u) has no variance
+                # (ZeroLinearOperator isn't supported by the Kronecker products in the multitask strategies)
+                variational_inducing_covar = DiagLinearOperator(torch.zeros_like(inducing_values))
+            return MultivariateNormal(inducing_values, variational_inducing_covar)
 
         # Otherwise, we have to marginalize
         num_induc = inducing_points.size(-2)
