@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import math
+import threading
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -211,3 +212,90 @@ class TestLazyEvaluatedKernelTensorAdditive(TestLazyEvaluatedKernelTensorBatch):
         lazy_tensor = self.create_linear_op()
         lazy_tensor.kernel.base_kernel.raw_lengthscale_constraint.transform = lambda x: x + 0.1
         self._test_half(lazy_tensor)
+
+
+class TestLazyEvaluatedKernelTensorActiveDims(unittest.TestCase):
+    def test_evaluate_kernel_does_not_mutate_active_dims(self):
+        entered_forward = threading.Event()
+        release_forward = threading.Event()
+
+        class _BarrierRBFKernel(gpytorch.kernels.RBFKernel):
+            def forward(self, x1, x2, diag=False, **params):
+                if not diag and not entered_forward.is_set():
+                    entered_forward.set()
+                    self.wait_completed = release_forward.wait(timeout=5.0)
+                return super().forward(x1, x2, diag=diag, **params)
+
+        kernel = _BarrierRBFKernel(active_dims=[0])
+        kernel.initialize(lengthscale=1.0)
+        x1 = torch.tensor([[0.0, 0.0]])
+        x2 = torch.tensor([[0.0, 2.0]])
+
+        lazy_tensor = kernel(x1, x2)
+        eval_errors = []
+
+        def run_eval():
+            try:
+                lazy_tensor.evaluate_kernel()
+            except Exception as exc:  # pragma: no cover
+                eval_errors.append(exc)
+
+        thread = threading.Thread(target=run_eval)
+        thread.start()
+        try:
+            self.assertTrue(entered_forward.wait(timeout=5.0))
+            self.assertIsNotNone(kernel.active_dims)
+            self.assertTrue(torch.equal(kernel.active_dims, torch.tensor([0])))
+
+            diag_covar = kernel(x1, x2, diag=True)
+            self.assertTrue(torch.allclose(diag_covar, torch.tensor([1.0])))
+
+            full_covar = kernel(x1, x2).to_dense()
+            self.assertTrue(torch.allclose(full_covar, torch.tensor([[1.0]])))
+        finally:
+            release_forward.set()
+            thread.join(timeout=5.0)
+
+        self.assertEqual(eval_errors, [])
+        self.assertTrue(kernel.wait_completed)
+        self.assertTrue(torch.allclose(lazy_tensor.to_dense(), torch.tensor([[1.0]])))
+
+    def test_checkpoint_kernel_with_active_dims(self):
+        torch.manual_seed(0)
+        x1 = torch.randn(4, 2, requires_grad=True)
+        x2 = torch.randn(4, 2, requires_grad=True)
+        rhs = torch.randn(4, 1)
+
+        kernel = gpytorch.kernels.RBFKernel(active_dims=[1])
+        expected = kernel(x1, x2).matmul(rhs)
+        expected.sum().backward()
+        expected_x1_grad = x1.grad.clone()
+        expected_ls_grad = kernel.raw_lengthscale.grad.clone()
+
+        x1.grad.zero_()
+        x2.grad.zero_()
+        kernel.zero_grad()
+
+        with gpytorch.beta_features.checkpoint_kernel(2):
+            actual = kernel(x1, x2).matmul(rhs)
+            actual.sum().backward()
+
+        self.assertTrue(torch.allclose(actual, expected, atol=1e-5))
+        self.assertTrue(torch.allclose(x1.grad, expected_x1_grad, atol=1e-5))
+        self.assertTrue(torch.allclose(kernel.raw_lengthscale.grad, expected_ls_grad, atol=1e-5))
+
+    def test_composite_kernels_with_active_dims(self):
+        torch.manual_seed(0)
+        x1 = torch.randn(4, 3)
+        x2 = torch.randn(5, 3)
+
+        kernels = [
+            gpytorch.kernels.ScaleKernel(gpytorch.kernels.RBFKernel(active_dims=[1])),
+            gpytorch.kernels.RBFKernel(active_dims=[0]) + gpytorch.kernels.RBFKernel(active_dims=[2]),
+            gpytorch.kernels.RBFKernel(active_dims=[0]) * gpytorch.kernels.RBFKernel(active_dims=[1, 2]),
+        ]
+        for kernel in kernels:
+            lazy_res = kernel(x1, x2).to_dense()
+            with gpytorch.settings.lazily_evaluate_kernels(False):
+                eager_res = kernel(x1, x2).to_dense()
+            self.assertTrue(torch.allclose(lazy_res, eager_res, atol=1e-6))
