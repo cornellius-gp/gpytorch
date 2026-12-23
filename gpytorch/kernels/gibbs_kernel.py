@@ -18,7 +18,7 @@ class GibbsKernel(Kernel):
         k(x, x') = \left(\frac{2\ell(x)\ell(x')}{\ell(x)^2 + \ell(x')^2}\right)^{D/2}
         \exp\left(-\frac{\|x-x'\|^2}{\ell(x)^2 + \ell(x')^2}\right)
 
-    Here :math:`D` is the input dimension and the scalar lengthscale is isotropic.
+    where :math:`D` is the input dimension.
 
     :param lengthscale_fn: A callable torch.nn.Module mapping inputs to
         positive lengthscales. Must output tensors of shape (... x N x 1)
