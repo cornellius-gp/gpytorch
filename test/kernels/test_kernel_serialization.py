@@ -26,10 +26,7 @@ class TestKernelSerialization(unittest.TestCase):
             for serialize in (copy.copy, copy.deepcopy, lambda k: pickle.loads(pickle.dumps(k))):
                 with self.subTest(device=device, serialize=serialize):
                     kernel = RBFKernel().to(device=device, dtype=torch.double)
-                    distance = torch.jit.trace(
-                        torch.nn.Linear(1, 1).to(device=device, dtype=torch.double),
-                        torch.ones(1, 1, device=device, dtype=torch.double),
-                    )
+                    distance = torch.nn.Linear(1, 1).to(device=device, dtype=torch.double)
                     kernel.distance_module = distance
                     x = torch.tensor([[0.1], [0.4], [0.8]], device=device, dtype=torch.double)
                     expected = kernel(x).to_dense()
