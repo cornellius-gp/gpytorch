@@ -134,6 +134,19 @@ class BaseKeOpsTestCase(BaseTestCase):
     def test_gradient_ard(self):
         return self.test_gradient(ard=True)
 
+    def test_diagonal_and_entries_small_max_cholesky_size(self):
+        # Diagonals and single entries are computed from 1 x 1 kernel matrices, which must not be KeOps LazyTensors
+        x = torch.randn(10, 3)
+        kern1, kern2 = self.k1(), self.k2()
+        index = torch.tensor([0, 3, 7])
+        for max_cholesky_size in (0, 1):
+            with self.subTest(max_cholesky_size=max_cholesky_size):
+                with gpytorch.settings.max_cholesky_size(max_cholesky_size):
+                    k1 = kern1(x, x).evaluate_kernel()
+                    k2 = kern2(x, x).to_dense()
+                    self.assertAllClose(k1.diagonal(dim1=-1, dim2=-2), k2.diagonal(dim1=-1, dim2=-2))
+                    self.assertAllClose(k1[index, index.flip(0)], k2[index, index.flip(0)])
+
     # tests the nonkeops implementation (_nonkeops_covar_func)
     def test_forward_x1_eq_x2_nonkeops(self):
         self.test_forward_x1_eq_x2(use_keops=False)
