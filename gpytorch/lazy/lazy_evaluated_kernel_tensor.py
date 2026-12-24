@@ -134,6 +134,20 @@ class LazyEvaluatedKernelTensor(LinearOperator):
 
     @recall_grad_state
     def _getitem(self, row_index, col_index, *batch_indices):
+        # Indexing a batched kernel copies its parameters, and the copies are not connected to the autograd graph.
+        # If we need their gradients, we therefore index the evaluated kernel instead
+        if (
+            len(self.kernel.batch_shape)
+            and any(index != _noop_index for index in batch_indices)
+            and torch.is_grad_enabled()
+            and any(param.requires_grad for param in self.kernel.parameters())
+        ):
+            if isinstance(row_index, slice) and isinstance(col_index, slice):
+                # Only evaluate the rows and columns that we need
+                rows_and_cols = self._getitem(row_index, col_index, *(_noop_index for _ in batch_indices))
+                return rows_and_cols.evaluate_kernel()._getitem(_noop_index, _noop_index, *batch_indices)
+            return self.evaluate_kernel()._getitem(row_index, col_index, *batch_indices)
+
         x1 = self.x1
         x2 = self.x2
         num_outs_per_in = self.kernel.num_outputs_per_input(x1, x2)
