@@ -409,9 +409,19 @@ class _OneDimensionalLikelihood(Likelihood, ABC):
         super().__init__(*args, **kwargs)
         self.quadrature = GaussHermiteQuadrature1D()
 
+    @staticmethod
+    def _expand_to_observations(function_dist: MultivariateNormal, observations: Tensor) -> MultivariateNormal:
+        """Adds the leading batch dimensions of the observations to function_dist."""
+        num_dims = function_dist.mean.dim()
+        if observations.dim() <= num_dims or observations.shape[-1] != function_dist.event_shape[-1]:
+            return function_dist
+        batch_shape = torch.broadcast_shapes(function_dist.batch_shape, observations.shape[:-1])
+        return function_dist.expand(batch_shape)
+
     def expected_log_prob(
         self, observations: Tensor, function_dist: MultivariateNormal, *args: Any, **kwargs: Any
     ) -> Tensor:
+        function_dist = self._expand_to_observations(function_dist, observations)
         log_prob_lambda = lambda function_samples: self.forward(function_samples, *args, **kwargs).log_prob(
             observations
         )
@@ -421,6 +431,7 @@ class _OneDimensionalLikelihood(Likelihood, ABC):
     def log_marginal(
         self, observations: Tensor, function_dist: MultivariateNormal, *args: Any, **kwargs: Any
     ) -> Tensor:
+        function_dist = self._expand_to_observations(function_dist, observations)
         prob_lambda = lambda function_samples: self.forward(function_samples).log_prob(observations).exp()
         prob = self.quadrature(prob_lambda, function_dist)
         return prob.log()

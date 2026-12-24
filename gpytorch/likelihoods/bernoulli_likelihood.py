@@ -70,6 +70,7 @@ class BernoulliLikelihood(_OneDimensionalLikelihood):
             )
         else:
             observations = observations.mul(2).sub(1)
+        function_dist = self._expand_to_observations(function_dist, observations)
         # Custom function here so we can use log_normal_cdf rather than Normal.cdf
         # This is going to be less prone to overflow errors
         log_prob_lambda = lambda function_samples: log_normal_cdf(function_samples.mul(observations))
