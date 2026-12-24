@@ -90,11 +90,11 @@ class ExactGP(GP):
     def train_targets(self, value: Tensor | None) -> None:
         object.__setattr__(self, "_train_targets", value)
 
-    def _apply(self, fn):
+    def _apply(self, fn, *args, **kwargs):
         if self.train_inputs is not None:
             self.train_inputs = tuple(fn(train_input) for train_input in self.train_inputs)
             self.train_targets = fn(self.train_targets)
-        return super()._apply(fn)
+        return super()._apply(fn, *args, **kwargs)
 
     def _clear_cache(self) -> None:
         # The precomputed caches from test time live in prediction_strategy

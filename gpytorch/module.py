@@ -85,6 +85,11 @@ class Module(nn.Module):
             return [_validate_module_outputs(output) for output in outputs]
         return _validate_module_outputs(outputs)
 
+    def _apply(self, fn, *args, **kwargs):
+        # Precomputed caches are neither parameters nor buffers, so a dtype or device change would not reach them
+        self._clear_cache()
+        return super()._apply(fn, *args, **kwargs)
+
     def _clear_cache(self):
         """
         Clear any precomputed caches.
