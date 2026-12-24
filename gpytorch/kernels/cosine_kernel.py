@@ -100,6 +100,14 @@ class CosineKernel(Kernel):
     def forward(self, x1, x2, **params):
         x1_ = x1.div(self.period_length)
         x2_ = x2.div(self.period_length)
-        diff = self.covar_dist(x1_, x2_, **params)
-        res = torch.cos(diff.mul(math.pi))
-        return res
+        squared = self.covar_dist(x1_, x2_, square_dist=True, **params)
+        # cos(pi * sqrt(s)) is analytic in s, but differentiating sqrt(s) at s = 0 is singular.
+        # Near zero, evaluate the Taylor series sum_k (-pi^2 s)^k / (2k)! with Horner's scheme.
+        small = squared < 1e-4
+        scaled = -(math.pi**2) * squared.masked_fill(~small, 0.0)
+        local = torch.ones_like(squared)
+        for k in range(6, 0, -1):
+            local = 1.0 + scaled * local / ((2 * k - 1) * (2 * k))
+        # Away from zero, use the ordinary cosine for large-argument accuracy.
+        regular = torch.cos(math.pi * squared.masked_fill(small, 1.0).sqrt())
+        return torch.where(small, local, regular)

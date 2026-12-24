@@ -45,7 +45,9 @@ def sq_dist(x1, x2, x1_eq_x2=False):
     if x1_eq_x2 and not x1.requires_grad and not x2.requires_grad:
         res.diagonal(dim1=-2, dim2=-1).fill_(0)
 
-    # Zero out negative values
+    # Zero out negative values while preserving autograd first and second derivatives
+    if res.requires_grad:
+        return torch.where(res < 0, res - res.detach(), res)
     return res.clamp_min_(0)
 
 
