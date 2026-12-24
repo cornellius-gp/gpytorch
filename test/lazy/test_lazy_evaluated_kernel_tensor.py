@@ -112,6 +112,22 @@ class TestLazyEvaluatedKernelTensorBatch(LinearOperatorTestCase, unittest.TestCa
             else:
                 self.assertFalse(linear_cg_mock.called)
 
+    def test_getitem_sub_kernel_with_fewer_batch_dims(self):
+        base_kernel = gpytorch.kernels.RBFKernel(batch_shape=torch.Size([2]), active_dims=[0, 2])
+        base_kernel.lengthscale = torch.tensor([0.3, 2.0]).view(2, 1, 1)
+        scale_kernel = gpytorch.kernels.ScaleKernel(base_kernel, batch_shape=torch.Size([3, 2]))
+        scale_kernel.outputscale = torch.arange(1.0, 7.0).view(3, 2)
+        x = torch.rand(3, 2, 4, 3)
+        mask = torch.tensor([True, False, True])
+        for kernel in (scale_kernel, scale_kernel + base_kernel, scale_kernel * base_kernel):
+            evaluated = kernel(x).to_dense()
+            for index in (0, (slice(None), 1), (1, 1), (slice(1, None),), mask):
+                with self.subTest(kernel=type(kernel).__name__, index=index):
+                    self.assertAllClose(kernel(x)[index].to_dense(), evaluated[index])
+                    self.assertAllClose(kernel[index](x[index]).to_dense(), evaluated[index])
+            with self.subTest(kernel=type(kernel).__name__, index="ellipsis"):
+                self.assertAllClose(kernel[..., 0](x[:, 0]).to_dense(), evaluated[:, 0])
+
     def test_batch_getitem(self):
         """Indexing was wrong when the kernel had more batch dimensions than the
         data"""
