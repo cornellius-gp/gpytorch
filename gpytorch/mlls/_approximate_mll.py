@@ -72,8 +72,12 @@ class _ApproximateMarginalLogLikelihood(MarginalLogLikelihood, ABC):
         batch_ndim = log_likelihood.ndim
         for name, module, prior, closure, _ in self.named_priors():
             prior_term = prior.log_prob(closure(module))
+            # Reduce per batch only if the parameter is batched. A term with as many dimensions as the batch shape
+            # may also come from a shared vector-valued parameter, so check the batch shape of its module.
+            is_batched = prior_term.ndim > batch_ndim or getattr(module, "batch_shape", None) == log_likelihood.shape
             if (
                 batch_ndim > 0
+                and is_batched
                 and prior_term.ndim >= batch_ndim
                 and all(
                     s == l or s == 1 for s, l in zip(prior_term.shape[:batch_ndim], log_likelihood.shape, strict=True)

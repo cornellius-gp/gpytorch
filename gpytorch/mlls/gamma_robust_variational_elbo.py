@@ -65,10 +65,10 @@ class GammaRobustVariationalELBO(_ApproximateMarginalLogLikelihood):
         https://arxiv.org/pdf/1904.02063.pdf
     """
 
-    def __init__(self, likelihood, model, num_data, beta=1.0, gamma=1.03, combine_terms=True):
+    def __init__(self, likelihood, model, gamma=1.03, *args, **kwargs):
         if not isinstance(likelihood, _GaussianLikelihoodBase):
             raise RuntimeError("Likelihood must be Gaussian for exact inference")
-        super().__init__(likelihood, model, num_data, beta=beta, combine_terms=combine_terms)
+        super().__init__(likelihood, model, *args, **kwargs)
         if gamma <= 1.0:
             raise ValueError("gamma should be > 1.0")
         self.gamma = gamma

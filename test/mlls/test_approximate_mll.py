@@ -58,6 +58,22 @@ class TestApproximateMLL(unittest.TestCase):
         expected_prior = NormalPrior(0.0, 1.0).log_prob(model.covar_module.lengthscale).sum(dim=(-2, -1)) / 10.0
         torch.testing.assert_close(log_prior, expected_prior)
 
+    def test_shared_vector_prior_matching_batch_size(self) -> None:
+        # The prior of a shared parameter with as many elements as batches applies to each batch.
+        torch.manual_seed(3)
+        x = torch.randn(3, 5, 2, dtype=torch.double)
+        y = torch.randn(3, 5, dtype=torch.double)
+        model = _SVGPModel(x[:, :3], batch_shape=torch.Size([3])).double().train()
+        likelihood = GaussianLikelihood().double().train()
+        mll = VariationalELBO(likelihood, model, num_data=5)
+        without_prior = mll(model(x), y)
+        weights = torch.arange(3, dtype=torch.double)
+        prior = NormalPrior(0.0, 1.0)
+        model.register_parameter("weights", torch.nn.Parameter(weights))
+        model.register_prior("weights_prior", prior, "weights")
+        expected = without_prior + prior.log_prob(weights).sum() / 5
+        torch.testing.assert_close(mll(model(x), y), expected)
+
     def test_gamma_robust_elbo_positional_and_keyword_init(self) -> None:
         torch.manual_seed(2)
         x = torch.randn(6, 2, dtype=torch.double)
@@ -65,7 +81,7 @@ class TestApproximateMLL(unittest.TestCase):
         model = _SVGPModel(x[:3]).double().train()
         likelihood = GaussianLikelihood().double().train()
 
-        mll_pos = GammaRobustVariationalELBO(likelihood, model, 6, 0.5, 1.05)
+        mll_pos = GammaRobustVariationalELBO(likelihood, model, 1.05, 6, 0.5)
         mll_kw = GammaRobustVariationalELBO(likelihood, model, num_data=6, beta=0.5, gamma=1.05)
         out = model(x)
         torch.testing.assert_close(mll_pos(out, y), mll_kw(out, y))
