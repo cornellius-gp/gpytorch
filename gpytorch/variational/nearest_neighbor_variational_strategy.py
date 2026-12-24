@@ -8,9 +8,9 @@ import torch
 from linear_operator import to_dense
 from linear_operator.operators import (
     DiagLinearOperator,
+    InterpolatedLinearOperator,
     LinearOperator,
     PsdSumLinearOperator,
-    RootLinearOperator,
     TriangularLinearOperator,
     ZeroLinearOperator,
 )
@@ -248,15 +248,13 @@ class NNVariationalStrategy(UnwhitenedVariationalStrategy):
             expanded_inducing_points = inducing_points.unsqueeze(-2).expand(*x_batch_shape, self.M, self.k, self.D)
             inducing_points = expanded_inducing_points.gather(-3, expanded_nn_indices_pts)
 
-            # get variational mean and stddev for nearest neighbors
+            # get variational mean for nearest neighbors
             inducing_values = self._variational_distribution.variational_mean
             expanded_inducing_values = inducing_values.unsqueeze(-1).expand(*batch_shape, self.M, self.k)
             expanded_nn_indices = nn_indices.expand(*batch_shape, x_bsz, self.k)
             neighbor_var_mean = expanded_inducing_values.gather(-2, expanded_nn_indices)
 
             variational_stddev = self._variational_distribution._variational_stddev
-            expanded_variational_stddev = variational_stddev.unsqueeze(-1).expand(*batch_shape, self.M, self.k)
-            neighbor_var_stddev = expanded_variational_stddev.gather(-2, expanded_nn_indices)
 
             # Evaluate joint prior over each test point and its k nearest inducing points
             x_expanded = x.unsqueeze(-2).expand(*batch_shape, x_bsz, 1, self.D)
@@ -288,11 +286,15 @@ class NNVariationalStrategy(UnwhitenedVariationalStrategy):
             k_xx = full_covar[..., self.k, self.k].permute(perm_scalar)
             cond_var = (k_xx - torch.sum(interp_term * k_nx_perm, dim=-1)).clamp_min(0.0)
 
-            unique_idx, compact_nn_indices = torch.unique(expanded_nn_indices, return_inverse=True)
-            scaled_weights = interp_term * neighbor_var_stddev
-            covar_root = scaled_weights.new_zeros(*batch_shape, x_bsz, unique_idx.numel())
-            covar_root.scatter_add_(-1, compact_nn_indices, scaled_weights)
-            predictive_covar = PsdSumLinearOperator(RootLinearOperator(covar_root), DiagLinearOperator(cond_var))
+            # W S W^T, where each row of W has k nonzero entries. Interpolation keeps the memory at O(N k).
+            neighbor_covar = InterpolatedLinearOperator(
+                DiagLinearOperator(variational_stddev.square().expand(*batch_shape, self.M)),
+                left_interp_indices=expanded_nn_indices,
+                left_interp_values=interp_term,
+                right_interp_indices=expanded_nn_indices,
+                right_interp_values=interp_term,
+            )
+            predictive_covar = PsdSumLinearOperator(neighbor_covar, DiagLinearOperator(cond_var))
             return MultivariateNormal(predictive_mean, predictive_covar)
 
     def get_fantasy_model(
