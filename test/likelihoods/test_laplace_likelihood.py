@@ -43,3 +43,15 @@ class TestLaplaceLikelihood(BaseLikelihoodTestCase, unittest.TestCase):
     def _test_marginal(self, batch_shape):
         # Likelihood uses the default marginal behavior, no point testing a set of samples against a set of samples.
         pass
+
+    def test_broadcast_observations(self):
+        # The observations have more batch dimensions than the function distribution
+        likelihood = self.create_likelihood(batch_shape=torch.Size([3]))
+        input = self._create_marginal_input(torch.Size([3]))
+        for batch_shape in ([4, 3], [2, 4, 3], [4, 1]):
+            target = self._create_targets(torch.Size(batch_shape))
+            expanded_input = input.expand(torch.Size([*batch_shape[:-1], 3]))
+            for method in (likelihood.expected_log_prob, likelihood.log_marginal):
+                res = method(target, input)
+                self.assertEqual(res.shape, torch.Size([*batch_shape[:-1], 3, 5]))
+                self.assertAllClose(res, method(target, expanded_input))
