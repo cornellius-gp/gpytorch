@@ -11,6 +11,7 @@ from gpytorch.likelihoods import GaussianLikelihood
 from gpytorch.mlls import ExactMarginalLogLikelihood
 from gpytorch.models import ExactGP
 from gpytorch.models.exact_prediction_strategies import InterpolatedPredictionStrategy
+from gpytorch.test.base_test_case import BaseTestCase
 from gpytorch.test.model_test_case import BaseModelTestCase
 
 N_PTS = 50
@@ -335,6 +336,34 @@ class TestExactGPHooks(unittest.TestCase):
         # Second call should also invoke it (not cached)
         _ = model(test_x)
         self.assertEqual(call_count[0], 2)
+
+
+class TestExactGPApply(BaseTestCase, unittest.TestCase):
+    seed = 0
+
+    def test_apply_clears_caches(self):
+        # Moving a model has to invalidate its caches. We change the dtype because this does not require a GPU.
+        inducing_points = torch.linspace(0, 1, 5).unsqueeze(-1)
+        for create_kernel in (
+            lambda likelihood: gpytorch.kernels.RBFKernel(),
+            lambda likelihood: gpytorch.kernels.InducingPointKernel(
+                gpytorch.kernels.RBFKernel(), inducing_points, likelihood
+            ),
+            lambda likelihood: GridInterpolationKernel(gpytorch.kernels.RBFKernel(), grid_size=16, num_dims=1),
+        ):
+            train_x, test_x = torch.rand(20, 1), torch.rand(7, 1)
+            model = ExactGPModel(train_x, torch.sin(6 * train_x).squeeze(-1), GaussianLikelihood())
+            model.covar_module = create_kernel(model.likelihood)
+            model.eval()
+            with torch.no_grad():
+                model(test_x)  # Populates the caches
+                output = model.double()(test_x.double())
+                model.train().eval()  # Clears the caches
+                expected = model(test_x.double())
+            self.assertEqual(output.mean.dtype, torch.double)
+            self.assertEqual(output.variance.dtype, torch.double)
+            self.assertAllClose(output.mean, expected.mean)
+            self.assertAllClose(output.variance, expected.variance)
 
 
 if __name__ == "__main__":

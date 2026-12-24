@@ -40,6 +40,23 @@ class TestVariationalGP(VariationalTestCase, unittest.TestCase):
         self.assertEqual(cholesky_mock.call_count, 1)  # One to compute cache, that's it!
         self.assertFalse(ciq_mock.called)
 
+    def test_apply_clears_caches(self):
+        model, _ = self._make_model_and_likelihood(
+            batch_shape=self.batch_shape, strategy_cls=self.strategy_cls, distribution_cls=self.distribution_cls
+        )
+        x = torch.randn(*self.batch_shape, 8, 2)
+        model.train()(x)  # Initializes the variational distribution
+        model.eval()
+        with torch.no_grad():
+            model(x)  # Populates the caches
+            output = model.double()(x.double())
+            model.train().eval()  # Clears the caches
+            expected = model(x.double())
+        self.assertEqual(output.mean.dtype, torch.double)
+        self.assertEqual(output.variance.dtype, torch.double)
+        self.assertAllClose(output.mean, expected.mean)
+        self.assertAllClose(output.variance, expected.variance)
+
     def test_fantasy_call(self, *args, **kwargs):
         # we only want to check CholeskyVariationalDistribution
         if self.distribution_cls is gpytorch.variational.CholeskyVariationalDistribution:
