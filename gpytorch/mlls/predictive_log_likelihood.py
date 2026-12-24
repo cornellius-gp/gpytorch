@@ -36,6 +36,12 @@ class PredictiveLogLikelihood(_ApproximateMarginalLogLikelihood):
         The only difference is that the :math:`log` occurs *outside* the expectation :math:`\mathbb{E}_{q(\mathbf u)}`.
         This difference results in very different predictive performance (see `Jankowiak et al., 2020`_).
 
+    .. note::
+        This objective is scaled by :math:`1 / N`. The log likelihood term is averaged over the (mini)batch, and the KL
+        divergence and the log priors are divided by `num_data`. Loss terms that are registered with
+        :meth:`~gpytorch.Module.register_added_loss_term` are not scaled. Divide them by `num_data` if they are
+        defined on the scale of the full dataset.
+
     :param ~gpytorch.likelihoods.Likelihood likelihood: The likelihood for the model
     :param ~gpytorch.models.ApproximateGP model: The approximate GP model
     :param int num_data: The total number of training data points (necessary for SGD)
