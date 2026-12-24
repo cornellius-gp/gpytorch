@@ -232,11 +232,15 @@ class MultivariateNormal(TMultivariateNormal, Distribution):
         mean, covar = self.loc, self.lazy_covariance_matrix
         diff = value - mean
 
-        # Broadcast diff and covar to a common batch shape without copying covar
+        # Broadcast diff and covar to a common batch shape
         if diff.shape[:-1] != covar.batch_shape:
             batch_shape = torch.broadcast_shapes(diff.shape[:-1], covar.batch_shape)
             diff = diff.expand(*batch_shape, diff.size(-1))
-            covar = covar.expand(*batch_shape, *covar.matrix_shape)
+            if covar.batch_shape != batch_shape:
+                # Unlike `expand`, `repeat` returns a lazy operator that factorizes the covar only once
+                padded_batch_shape = (*(1 for _ in range(len(batch_shape) - covar.dim() + 2)), *covar.batch_shape)
+                repeats = (size if covar_size == 1 else 1 for size, covar_size in zip(batch_shape, padded_batch_shape))
+                covar = covar.repeat(*repeats, 1, 1)
 
         # Get log determinant and first part of quadratic form
         covar = covar.evaluate_kernel()
