@@ -61,6 +61,15 @@ def dist(x1, x2, x1_eq_x2=False):
 
 
 # only necessary for legacy purposes
+def _outermost_sub_kernels(module: torch.nn.Module) -> Iterable[Kernel]:
+    """Yields the kernels contained in `module`, without descending into the kernels that are found."""
+    for child in module.children():
+        if isinstance(child, Kernel):
+            yield child
+        else:
+            yield from _outermost_sub_kernels(child)
+
+
 class Distance(torch.nn.Module):
     def __init__(self, postprocess: Callable | None = None):
         super().__init__()
@@ -252,11 +261,11 @@ class Kernel(Module):
 
     @property
     def batch_shape(self) -> torch.Size:
-        kernels = list(self.sub_kernels())
-        if len(kernels):
-            return torch.broadcast_shapes(self._batch_shape, *[k.batch_shape for k in kernels])
-        else:
-            return self._batch_shape
+        # Only visit the outermost sub-kernels, whose batch shapes already account for the kernels nested in them.
+        # Visiting all descendants at every level takes time exponential in the nesting depth.
+        batch_shapes = {k.batch_shape for k in _outermost_sub_kernels(self)}
+        batch_shapes.add(self._batch_shape)
+        return batch_shapes.pop() if len(batch_shapes) == 1 else torch.broadcast_shapes(*batch_shapes)
 
     @batch_shape.setter
     def batch_shape(self, val: torch.Size):
