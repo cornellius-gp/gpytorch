@@ -15,6 +15,16 @@ class TestLogNormalCDF(unittest.TestCase):
     def devices(self) -> list[str]:
         return ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
 
+    def test_tail_derivatives(self):
+        for dtype in (torch.float, torch.double):
+            z = torch.tensor([-1e5, -1e3, -51.0, -49.0], dtype=dtype, requires_grad=True)
+            (grad,) = torch.autograd.grad(gpytorch.log_normal_cdf(z).sum(), z, create_graph=True)
+            (hess,) = torch.autograd.grad(grad.sum(), z)
+            # Asymptotic expansions of the derivatives in 1 / z
+            t = z.detach().square().reciprocal()
+            torch.testing.assert_close(grad, -z * (1 + t - 2 * t**2), rtol=1e-6, atol=0.0)
+            torch.testing.assert_close(hess, -1 + t - 6 * t**2, rtol=1e-3, atol=0.0)
+
     def test_forward(self):
         inputs = torch.tensor([-6, -5, -3, -1, 0, 1, 3, 5], dtype=torch.float)
         output = gpytorch.log_normal_cdf(inputs)
