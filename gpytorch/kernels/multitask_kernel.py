@@ -6,6 +6,7 @@ from linear_operator import to_linear_operator
 from linear_operator.operators import KroneckerProductLinearOperator
 
 from ..priors import Prior
+from ..settings import trace_mode
 from .index_kernel import IndexKernel
 from .kernel import Kernel
 
@@ -50,6 +51,11 @@ class MultitaskKernel(Kernel):
         if len(x1.shape[:-2]):
             covar_i = covar_i.repeat(*x1.shape[:-2], 1, 1)
         covar_x = to_linear_operator(self.data_covar_module.forward(x1, x2, **params))
+        if trace_mode.on() and not diag:
+            # Keep the Kronecker product in tensor operations when tracing.
+            data = covar_x.to_dense()
+            tasks = covar_i.to_dense()
+            return (data[..., :, None, :, None] * tasks[..., None, :, None, :]).flatten(-4, -3).flatten(-2)
         res = KroneckerProductLinearOperator(covar_x, covar_i)
         return res.diagonal(dim1=-1, dim2=-2) if diag else res
 
