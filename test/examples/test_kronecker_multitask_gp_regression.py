@@ -52,6 +52,31 @@ class TestKroneckerMultiTaskGPRegression(unittest.TestCase):
         if hasattr(self, "rng_state"):
             torch.set_rng_state(self.rng_state)
 
+    @unittest.skipUnless(hasattr(torch.jit, "trace"), "TorchScript tracing is unavailable")
+    def test_trace_multitask_gp(self):
+        class Predictor(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.model = MultitaskGPModel(train_x, train_y, MultitaskGaussianLikelihood(num_tasks=2))
+
+            def forward(self, x):
+                posterior = self.model(x)
+                return posterior.mean, posterior.variance
+
+        predictor = Predictor().eval()
+        x = torch.linspace(0, 1, 11)
+        with torch.no_grad(), gpytorch.settings.fast_pred_var(), gpytorch.settings.trace_mode():
+            predictor(x)  # Populate prediction caches before tracing.
+            traced = torch.jit.trace(predictor, x)
+            torch.testing.assert_close(traced(x + 0.1), predictor(x + 0.1))
+
+    def test_trace_mode_batched_multitask_kernel(self):
+        kernel = MultitaskKernel(RBFKernel(), num_tasks=3)
+        x1, x2 = torch.randn(2, 4, 1), torch.randn(2, 5, 1)
+        expected = kernel(x1, x2).to_dense()
+        with gpytorch.settings.trace_mode():
+            torch.testing.assert_close(kernel(x1, x2).to_dense(), expected)
+
     def test_multitask_gp_mean_abs_error(self):
         likelihood = MultitaskGaussianLikelihood(num_tasks=2)
         model = MultitaskGPModel(train_x, train_y, likelihood)
