@@ -6,7 +6,7 @@ from math import exp
 import torch
 from torch.distributions import LKJCholesky
 
-from gpytorch.priors import LKJCholeskyFactorPrior, LKJCovariancePrior, LKJPrior, SmoothedBoxPrior
+from gpytorch.priors import GammaPrior, LKJCholeskyFactorPrior, LKJCovariancePrior, LKJPrior, SmoothedBoxPrior
 from gpytorch.priors.lkj_prior import _is_valid_correlation_matrix, _is_valid_correlation_matrix_cholesky_factor
 from gpytorch.test.utils import approx_equal, least_used_cuda_device
 
@@ -73,6 +73,16 @@ class TestLKJPrior(unittest.TestCase):
         self.assertLess(max_non_symm, 1e-4)
 
         self.assertEqual(random_samples.shape, torch.Size((8, 5, 5)))
+
+    def test_lkj_prior_sample_marginals(self):
+        torch.random.manual_seed(0)
+        n, eta = 4, torch.tensor([0.5, 3.0])
+        samples = LKJPrior(n=n, eta=eta).sample(torch.Size((50000,)))
+        row, col = torch.tril_indices(n, n, -1)
+        # Every off-diagonal element r follows (r + 1) / 2 ~ Beta(eta - 1 + n / 2, eta - 1 + n / 2).
+        variances = samples[..., row, col].var(dim=0)
+        expected = 1 / (2 * eta - 1 + n)
+        self.assertTrue(torch.allclose(variances, expected.unsqueeze(-1).expand_as(variances), rtol=0.05))
 
 
 class TestLKJCholeskyFactorPrior(unittest.TestCase):
@@ -222,6 +232,30 @@ class TestLKJCovariancePrior(unittest.TestCase):
         self.assertLess(max_non_symm, 1e-4)
 
         self.assertEqual(random_samples.shape, torch.Size((6, 2, 2)))
+
+    def test_lkj_covariance_prior_sample_sds(self):
+        torch.random.manual_seed(0)
+        n = 3
+        univariate = GammaPrior(2.0, 2.0)
+        univariate_event = GammaPrior(2.0, 2.0)
+        univariate_event._event_shape = torch.Size([1])
+        batch = GammaPrior(torch.full((2,), 2.0), torch.full((2,), 2.0))
+        multivariate = SmoothedBoxPrior(torch.tensor([0.1, 1.0, 10.0]), torch.tensor([0.2, 2.0, 20.0]))
+        for sd_prior, eta in (
+            (univariate, 1.5),
+            (univariate_event, 1.5),
+            (batch, torch.tensor([0.5, 1.5])),
+            (multivariate, 1.5),
+        ):
+            prior = LKJCovariancePrior(n, eta, sd_prior)
+            for sample_shape in (torch.Size(), torch.Size((4,)), torch.Size((4, 5))):
+                samples = prior.sample(sample_shape)
+                self.assertEqual(samples.shape, sample_shape + sd_prior.batch_shape + torch.Size((n, n)))
+                sds = samples.diagonal(dim1=-1, dim2=-2).sqrt()
+                # The standard deviations are drawn independently.
+                self.assertFalse((sds[..., 1:] == sds[..., :1]).any())
+        # Each standard deviation follows its own component of a multivariate sd_prior.
+        self.assertTrue((sds[..., 0] < sds[..., 1]).all() and (sds[..., 1] < sds[..., 2]).all())
 
 
 if __name__ == "__main__":
