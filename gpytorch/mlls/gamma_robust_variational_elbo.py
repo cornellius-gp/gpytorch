@@ -21,11 +21,11 @@ class GammaRobustVariationalELBO(_ApproximateMarginalLogLikelihood):
        \begin{align*}
           \mathcal{L}_{\gamma} &=
           \sum_{i=1}^N \mathbb{E}_{q( \mathbf u)} \left[
-            -\frac{\gamma}{\gamma - 1}
+            \frac{\gamma}{\gamma - 1}
             \frac{
                 p( y_i \! \mid \! \mathbf u, x_i)^{\gamma - 1}
             }{
-                \int p(y \mid \mathbf u, x_i)^{\gamma} \: dy
+                \left( \int p(y \mid \mathbf u, x_i)^{\gamma} \: dy \right)^{\frac{\gamma - 1}{\gamma}}
             }
           \right] - \beta \: \text{KL} \left[ q( \mathbf u) \Vert p( \mathbf u) \right]
        \end{align*}
@@ -96,7 +96,7 @@ class GammaRobustVariationalELBO(_ApproximateMarginalLogLikelihood):
             + 0.5 * mut.pow(2.0) * sigmat
         )
 
-        factor = log_tempered + shifted_gamma / self.gamma * log_integral
+        factor = log_tempered - shifted_gamma / self.gamma * log_integral
         factor = self.gamma * factor.exp()
 
         # Do appropriate summation for multitask Gaussian likelihoods
