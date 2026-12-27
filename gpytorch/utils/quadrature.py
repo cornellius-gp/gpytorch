@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 
 import numpy as np
 import torch
+from torch import Tensor
+from torch.distributions import Distribution
 from torch.nn import Module
 
 from .. import settings
@@ -43,7 +46,9 @@ class GaussHermiteQuadrature1D(Module):
         locations, weights = self._locs_and_weights(num_locs)
 
         self.locations = locations
-        self.weights = weights
+        self.weights = weights.to(locations)
+        # Take the log before casting. Small but nonzero tail weights can round to zero.
+        self.register_buffer("_log_weights", weights.log().to(locations), persistent=False)
 
     def _apply(self, fn):
         self.locations = fn(self.locations)
@@ -59,20 +64,20 @@ class GaussHermiteQuadrature1D(Module):
         """
         locations, weights = np.polynomial.hermite.hermgauss(num_locs)
         locations = torch.Tensor(locations)
-        weights = torch.Tensor(weights)
+        weights = torch.from_numpy(weights)
         return locations, weights
 
-    def forward(self, func, gaussian_dists):
-        """
-        Runs Gauss-Hermite quadrature on the callable func, integrating against the Gaussian distributions specified
-        by gaussian_dists.
+    def forward(
+        self, func: Callable[[Tensor], Tensor], gaussian_dists: Distribution, *, log_space: bool = False
+    ) -> Tensor:
+        """Integrate a function against each univariate Gaussian marginal.
 
-        Args:
-            - func (callable): Function to integrate
-            - gaussian_dists (Distribution): Either a MultivariateNormal whose covariance is assumed to be diagonal
-                or a :obj:`torch.distributions.Normal`.
-        Returns:
-            - Result of integrating func against each univariate Gaussian in gaussian_dists.
+        :param func: Function evaluated at the quadrature nodes.
+        :param gaussian_dists: A normal or multivariate normal distribution. Only the means and
+            marginal variances are used.
+        :param log_space: If True, ``func`` supplies log values and the result is ``log E[exp(func(X))]``.
+            Otherwise the result is ``E[func(X)]``.
+        :return: One integral or log integral per marginal.
         """
         means = gaussian_dists.mean
         variances = gaussian_dists.variance
@@ -80,10 +85,21 @@ class GaussHermiteQuadrature1D(Module):
         locations = _pad_with_singletons(self.locations, num_singletons_before=0, num_singletons_after=means.dim())
 
         shifted_locs = torch.sqrt(2.0 * variances) * locations + means
-        log_probs = func(shifted_locs)
-        weights = _pad_with_singletons(self.weights, num_singletons_before=0, num_singletons_after=log_probs.dim() - 1)
+        values = func(shifted_locs)
+        weights = self.weights
+        if log_space:
+            # Older serialized modules only store weights in probability space.
+            weights = self._log_weights if hasattr(self, "_log_weights") else weights.log()
+        weights = _pad_with_singletons(weights, num_singletons_after=values.dim() - 1)
 
-        res = (1 / math.sqrt(math.pi)) * (log_probs * weights)
-        res = res.sum(tuple(range(self.locations.dim())))
+        dims = tuple(range(self.locations.dim()))
+        if log_space:
+            # Center before adding log weights so a large common offset cannot round them away.
+            offset = values.detach().amax(dim=dims)
+            # A zero-mass integral is -inf. Keep its gradient out of other batch entries.
+            centered = (values - offset).masked_fill(offset.isinf(), 0.0)
+            log_sum = torch.logsumexp(centered + weights, dim=dims)
+            return offset + (log_sum - 0.5 * math.log(math.pi))
 
-        return res
+        res = (1 / math.sqrt(math.pi)) * (values * weights)
+        return res.sum(dim=dims)
