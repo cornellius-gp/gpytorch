@@ -73,6 +73,7 @@ class TestGammaRobustVariationalELBO(BaseTestCase, unittest.TestCase):
             variational_dist = model.variational_strategy._variational_distribution
             variational_dist.variational_mean.copy_(torch.randn_like(variational_dist.variational_mean) * 0.5)
             variational_dist.chol_variational_covar.mul_(0.7)
+            model.variational_strategy.variational_params_initialized.fill_(1)
         return model
 
     def test_log_likelihood_term_matches_quadrature(self):
@@ -108,7 +109,7 @@ class TestGammaRobustVariationalELBO(BaseTestCase, unittest.TestCase):
             train_y = torch.randn(*batch_shape, 5, dtype=torch.float64)
             output = model(train_x)
             expected_kl = model.variational_strategy.kl_divergence() * (beta / num_data)
-            self.assertTrue(torch.all(expected_kl > 0))
+            self.assertTrue(torch.all(expected_kl > 1e-2))
 
             for gamma in (1.03, 1.5, 2.0):
                 for noise_val in (0.5, 2.0):
