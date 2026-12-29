@@ -93,6 +93,7 @@ class LazyEvaluatedKernelTensor(LinearOperator):
                         x2,
                         diag=False,
                         last_dim_is_batch=self.last_dim_is_batch,
+                        apply_active_dims=False,
                         **self.params,
                     )
                 )
@@ -266,6 +267,7 @@ class LazyEvaluatedKernelTensor(LinearOperator):
                         x2,
                         diag=False,
                         last_dim_is_batch=self.last_dim_is_batch,
+                        apply_active_dims=False,
                         **self.params,
                     )
                 )
@@ -350,16 +352,14 @@ class LazyEvaluatedKernelTensor(LinearOperator):
         x2 = self.x2
 
         with settings.lazily_evaluate_kernels(False):
-            temp_active_dims = self.kernel.active_dims
-            self.kernel.active_dims = None
             res = self.kernel(
                 x1,
                 x2,
                 diag=False,
                 last_dim_is_batch=self.last_dim_is_batch,
+                apply_active_dims=False,
                 **self.params,
             )
-            self.kernel.active_dims = temp_active_dims
 
         # Check the size of the output
         if settings.debug.on():

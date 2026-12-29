@@ -452,7 +452,13 @@ class Kernel(Module):
             yield kernel
 
     def __call__(
-        self, x1: Tensor, x2: Tensor | None = None, diag: bool = False, last_dim_is_batch: bool = False, **params
+        self,
+        x1: Tensor,
+        x2: Tensor | None = None,
+        diag: bool = False,
+        last_dim_is_batch: bool = False,
+        apply_active_dims: bool = True,
+        **params,
     ) -> LazyEvaluatedKernelTensor | LinearOperator | Tensor:
         r"""
         Computes the covariance between :math:`\mathbf x_1` and :math:`\mathbf x_2`.
@@ -471,6 +477,9 @@ class Kernel(Module):
         :param last_dim_is_batch: If True, treat the last dimension
             of `x1` and `x2` as another batch dimension.
             (Useful for additive structure over the dimensions). (Default: False.)
+        :param apply_active_dims: If True, select the dimensions specified by
+            `self.active_dims` from `x1` and `x2`. Set to False if inputs
+            have already been sliced. (Default: True.)
 
         :return: An object that will lazily evaluate to the kernel matrix or vector.
             The shape depends on the kernel's evaluation mode:
@@ -492,10 +501,10 @@ class Kernel(Module):
         x1_, x2_ = x1, x2
 
         # Select the active dimensions
-        if self.active_dims is not None:
-            x1_ = x1_.index_select(-1, self.active_dims)
+        if apply_active_dims and (active_dims := self.active_dims) is not None:
+            x1_ = x1_.index_select(-1, active_dims)
             if x2_ is not None:
-                x2_ = x2_.index_select(-1, self.active_dims)
+                x2_ = x2_.index_select(-1, active_dims)
 
         # Give x1_ and x2_ a last dimension, if necessary
         if x1_.ndimension() == 1:
