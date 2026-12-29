@@ -7,7 +7,7 @@ import linear_operator
 import torch
 
 import gpytorch
-from gpytorch.kernels import LinearKernel, MaternKernel, RBFKernel, RFFKernel
+from gpytorch.kernels import LinearKernel, MaternKernel, RBFKernel, RFFKernel, ScaleKernel
 
 
 class _TestModel(gpytorch.models.ExactGP):
@@ -366,6 +366,28 @@ class TestAdditiveAndProductKernel(unittest.TestCase):
         kernel_add.initialize(**d)
         self.assertEqual(kernel_add.kernels[0].lengthscale, 0.0)
         self.assertEqual(kernel_add.kernels[1].lengthscale, 5.0)
+
+    def test_nested_batch_shape(self):
+        class CountingKernel(RBFKernel):
+            num_calls = 0
+
+            @property
+            def batch_shape(self):
+                CountingKernel.num_calls += 1
+                return super().batch_shape
+
+            @batch_shape.setter
+            def batch_shape(self, val):
+                self._batch_shape = val
+
+        # The batch shape of the innermost kernel determines the batch shape of the nested kernel.
+        kernel = CountingKernel(batch_shape=torch.Size([3, 1]))
+        for _ in range(4):
+            kernel = ScaleKernel(kernel) + LinearKernel(batch_shape=torch.Size([2]))
+        CountingKernel.num_calls = 0
+        self.assertEqual(kernel.batch_shape, torch.Size([3, 2]))
+        # Each kernel should be visited once, regardless of the nesting depth.
+        self.assertEqual(CountingKernel.num_calls, 1)
 
 
 if __name__ == "__main__":
