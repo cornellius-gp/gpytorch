@@ -35,12 +35,13 @@ try:
 
         There are situations where we do not want the KeOps linear operator to use KeOps under the hood.
         See https://github.com/cornellius-gp/gpytorch/pull/1319
+
+        KernelLinearOperator computes diagonals and single entries from 1 x 1 kernel matrices that it converts to
+        dense tensors. A KeOps LazyTensor does not support this, so single points never use KeOps, whatever the value
+        of `max_cholesky_size`.
         """
-        return (
-            settings.use_keops.on()
-            and x1.size(-2) >= settings.max_cholesky_size.value()
-            and x2.size(-2) >= settings.max_cholesky_size.value()
-        )
+        min_size = max(settings.max_cholesky_size.value(), 2)
+        return settings.use_keops.on() and x1.size(-2) >= min_size and x2.size(-2) >= min_size
 
     class KeOpsKernel(Kernel):
         def __call__(self, *args: Any, **kwargs: Any) -> LinearOperator | Tensor | LazyTensor:
