@@ -154,8 +154,12 @@ class MultivariateNormalPrior(Prior, MultivariateNormal):
 
     def expand(self, batch_shape):
         batch_shape = torch.Size(batch_shape)
-        cov_shape = batch_shape + self.event_shape
-        new_loc = self.loc.expand(batch_shape)
-        new_scale_tril = self.scale_tril.expand(cov_shape)
+        new_loc = self.loc.expand(batch_shape + self.event_shape)
+        # Use _unbroadcasted_scale_tril rather than the scale_tril lazy property:
+        # expand() broadcasts it to the full batch shape, and accessing the
+        # lazy property on a Prior recurses through Prior.__setattr__.
+        new_scale_tril = self._unbroadcasted_scale_tril.expand(batch_shape + self.event_shape + self.event_shape)
 
-        return MultivariateNormalPrior(loc=new_loc, scale_tril=new_scale_tril)
+        return MultivariateNormalPrior(
+            loc=new_loc, scale_tril=new_scale_tril, validate_args=self._validate_args, transform=self._transform
+        )
