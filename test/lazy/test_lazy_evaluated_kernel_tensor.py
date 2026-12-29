@@ -10,6 +10,7 @@ from linear_operator import to_dense
 from linear_operator.test.linear_operator_test_case import LinearOperatorTestCase
 
 import gpytorch
+from gpytorch.test.base_test_case import BaseTestCase
 
 
 class TestLazyEvaluatedKernelTensorBatch(LinearOperatorTestCase, unittest.TestCase):
@@ -160,6 +161,44 @@ class TestLazyEvaluatedKernelTensorBatch(LinearOperatorTestCase, unittest.TestCa
         with torch.no_grad():
             lazy_tensor = k(X)
         self.assertFalse(lazy_tensor.to_dense().requires_grad)
+
+
+class TestLazyEvaluatedKernelTensorBatchIndexGradients(BaseTestCase, unittest.TestCase):
+    seed = 0
+
+    def _create_kernel(self):
+        batch_shape = torch.Size([3])
+        return gpytorch.kernels.ScaleKernel(
+            gpytorch.kernels.RBFKernel(batch_shape=batch_shape), batch_shape=batch_shape
+        )
+
+    def test_batch_index_keeps_parameter_gradients(self):
+        kernel = self._create_kernel()
+        for x in (torch.randn(3, 5, 2), torch.randn(5, 2)):
+            for index in (
+                1,
+                slice(1, 3),
+                torch.tensor([2, 0]),
+                (1, slice(1, 4), slice(None, 2)),
+                (torch.tensor([0, 1]), torch.tensor([1, 2]), torch.tensor([3, 3])),
+            ):
+                res = to_dense(kernel(x)[index])
+                expected = kernel(x).to_dense()[index]
+                self.assertAllClose(res, expected)
+                params = tuple(kernel.parameters())
+                grads = torch.autograd.grad(res.square().sum(), params)
+                expected_grads = torch.autograd.grad(expected.square().sum(), params)
+                for grad, expected_grad in zip(grads, expected_grads, strict=True):
+                    self.assertAllClose(grad, expected_grad)
+                    self.assertGreater(expected_grad.abs().max().item(), 0)
+
+    def test_batch_index_is_lazy_without_parameter_gradients(self):
+        kernel = self._create_kernel()
+        x = torch.randn(3, 5, 2)
+        with torch.no_grad():
+            self.assertIsInstance(kernel(x)[1], gpytorch.lazy.LazyEvaluatedKernelTensor)
+        kernel.requires_grad_(False)
+        self.assertIsInstance(kernel(x)[1], gpytorch.lazy.LazyEvaluatedKernelTensor)
 
 
 class TestLazyEvaluatedKernelTensorMultitaskBatch(TestLazyEvaluatedKernelTensorBatch):
