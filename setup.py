@@ -42,7 +42,7 @@ install_requires = [
     "mpmath>=0.19,<=1.3",  # avoid incompatibiltiy with torch+sympy with mpmath 1.4
     "scikit-learn",
     "scipy>=1.6.0",
-    "linear_operator>=0.6.1",
+    "linear_operator>=0.6.2",
 ]
 
 
