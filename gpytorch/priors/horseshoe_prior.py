@@ -52,8 +52,8 @@ class HorseshoePrior(Prior):
         return torch.log((lb + ub) / 2)
 
     def rsample(self, sample_shape=torch.Size([])):
-        local_shrinkage = HalfCauchy(1).rsample(self.scale.shape)
-        param_sample = Normal(0, local_shrinkage * self.scale).rsample(sample_shape)
+        local_shrinkage = HalfCauchy(torch.ones_like(self.scale)).rsample(sample_shape)
+        param_sample = Normal(0, local_shrinkage * self.scale).rsample()
         return param_sample
 
     def expand(self, expand_shape, _instance=None):

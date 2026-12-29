@@ -3,6 +3,8 @@
 import unittest
 
 import torch
+from scipy.stats import ks_2samp
+from torch.distributions import HalfCauchy
 
 from gpytorch.priors import HorseshoePrior
 
@@ -39,6 +41,23 @@ class TestHorseshoePrior(unittest.TestCase):
     def test_horseshoe_prior_log_prob_log_transform_cuda(self):
         if torch.cuda.is_available():
             return self.test_horseshoe_prior_log_prob_log_transform(cuda=True)
+
+    def test_horseshoe_prior_rsample(self, cuda=False):
+        device = torch.device("cuda") if cuda else torch.device("cpu")
+        scale = torch.tensor([0.1, 2.0], device=device)
+        prior = HorseshoePrior(scale)
+        torch.manual_seed(0)
+        samples = prior.rsample(torch.Size([20000]))
+        self.assertEqual(samples.shape, torch.Size([20000, 2]))
+        # Each draw needs its own local shrinkage, so standardized samples follow the horseshoe marginal
+        local_shrinkage = HalfCauchy(1.0).sample(torch.Size([20000]))
+        reference = torch.randn(20000) * local_shrinkage
+        for standardized in (samples / scale).cpu().unbind(-1):
+            self.assertGreater(ks_2samp(standardized.numpy(), reference.numpy()).pvalue, 1e-3)
+
+    def test_horseshoe_prior_rsample_cuda(self):
+        if torch.cuda.is_available():
+            return self.test_horseshoe_prior_rsample(cuda=True)
 
     def test_horseshoe_prior_batch_log_prob(self, cuda=False):
         device = torch.device("cuda") if cuda else torch.device("cpu")
