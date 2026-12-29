@@ -60,4 +60,4 @@ jobs:
         conda config --append channels gpytorch
         conda config --append channels conda-forge
         python -m setuptools_scm --force-write-version-files
-        conda build .conda
+        conda-build .conda  # Not `conda build`: conda-build is installed in the activated env, not in base
