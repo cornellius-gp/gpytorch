@@ -327,13 +327,32 @@ class LazyEvaluatedKernelTensor(LinearOperator):
             **self.params,
         )
 
+    def _expanded_inputs(self):
+        """Expands x1 and x2 to the full batch shape, not including the batch dimension from last_dim_is_batch."""
+        batch_shape = torch.broadcast_shapes(self.x1.shape[:-2], self.x2.shape[:-2], self.kernel.batch_shape)
+        return tuple(x.expand(*batch_shape, *x.shape[-2:]) for x in (self.x1, self.x2))
+
+    @recall_grad_state
+    def _permute_batch(self, *dims):
+        # The kernel parameters cannot be permuted, so the kernel can only stay lazy if they have no batch dimensions
+        if self.kernel.batch_shape.numel() != 1 or self.last_dim_is_batch or self.params:
+            return self.evaluate_kernel()._permute_batch(*dims)
+
+        x1, x2 = (x.permute(*dims, -2, -1) for x in self._expanded_inputs())
+        return self.__class__(x1, x2, kernel=self.kernel)
+
     @recall_grad_state
     def _unsqueeze_batch(self, dim):
-        x1 = self.x1.unsqueeze(dim)
-        x2 = self.x2.unsqueeze(dim)
+        x1, x2 = self._expanded_inputs()
+        # The batch dimensions of the kernel parameters are aligned with the last batch dimensions of the inputs,
+        # so the kernel can only stay lazy if the new dimension is in front of them
+        num_kernel_dims = len(self.kernel.batch_shape) if self.kernel.batch_shape.numel() != 1 else 0
+        if dim > x1.dim() - 2 - num_kernel_dims:
+            return self.evaluate_kernel()._unsqueeze_batch(dim)
+
         return self.__class__(
-            x1,
-            x2,
+            x1.unsqueeze(dim),
+            x2.unsqueeze(dim),
             kernel=self.kernel,
             last_dim_is_batch=self.last_dim_is_batch,
             **self.params,

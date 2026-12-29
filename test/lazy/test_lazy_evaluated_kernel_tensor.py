@@ -10,6 +10,7 @@ from linear_operator import to_dense
 from linear_operator.test.linear_operator_test_case import LinearOperatorTestCase
 
 import gpytorch
+from gpytorch.test.base_test_case import BaseTestCase
 
 
 class TestLazyEvaluatedKernelTensorBatch(LinearOperatorTestCase, unittest.TestCase):
@@ -211,3 +212,51 @@ class TestLazyEvaluatedKernelTensorAdditive(TestLazyEvaluatedKernelTensorBatch):
         lazy_tensor = self.create_linear_op()
         lazy_tensor.kernel.base_kernel.raw_lengthscale_constraint.transform = lambda x: x + 0.1
         self._test_half(lazy_tensor)
+
+
+class TestLazyEvaluatedKernelTensorBatchReshape(BaseTestCase, unittest.TestCase):
+    seed = 0
+
+    def _create_kernel(self, batch_shape):
+        kernel = gpytorch.kernels.ScaleKernel(gpytorch.kernels.RBFKernel(batch_shape=batch_shape))
+        kernel.base_kernel.lengthscale = torch.rand(*batch_shape, 1, 1) + 0.5
+        return kernel
+
+    def test_permute_batch(self):
+        x1, x2 = torch.randn(3, 1, 5, 2), torch.randn(6, 2)
+        for batch_shape in ([], [1], [4], [3, 4], [3, 1]):
+            kernel_tensor = self._create_kernel(torch.Size(batch_shape))(x1.expand(3, 4, 5, 2), x2)
+            res = kernel_tensor.permute(1, 0, 2, 3)
+            self.assertEqual(res.shape, torch.Size([4, 3, 5, 6]))
+            self.assertAllClose(res.to_dense(), kernel_tensor.to_dense().permute(1, 0, 2, 3))
+
+        # If the kernel parameters are not batched, then the kernel should not be evaluated
+        kernel_tensor = self._create_kernel(torch.Size([]))(x1, x2)
+        self.assertIsInstance(kernel_tensor.permute(1, 0, 2, 3), gpytorch.lazy.LazyEvaluatedKernelTensor)
+
+    def test_permute_batch_last_dim_is_batch(self):
+        kernel_tensor = gpytorch.kernels.RBFKernel()(torch.randn(3, 5, 2), last_dim_is_batch=True)
+        res = kernel_tensor.permute(1, 0, 2, 3)
+        self.assertEqual(res.shape, torch.Size([2, 3, 5, 5]))
+        self.assertAllClose(res.to_dense(), kernel_tensor.to_dense().permute(1, 0, 2, 3))
+
+    def test_unsqueeze_batch(self):
+        x1, x2 = torch.randn(3, 4, 5, 2), torch.randn(6, 2)
+        for batch_shape in ([], [1], [4], [3, 4], [3, 1]):
+            kernel_tensor = self._create_kernel(torch.Size(batch_shape))(x1, x2)
+            for dim in range(3):
+                res = kernel_tensor.unsqueeze(dim)
+                expected = kernel_tensor.to_dense().unsqueeze(dim)
+                self.assertEqual(res.shape, expected.shape)
+                self.assertAllClose(res.to_dense(), expected)
+
+        kernel_tensor = self._create_kernel(torch.Size([4]))(x1, x2)
+        self.assertIsInstance(kernel_tensor.unsqueeze(1), gpytorch.lazy.LazyEvaluatedKernelTensor)
+
+    def test_unsqueeze_batch_last_dim_is_batch(self):
+        kernel_tensor = gpytorch.kernels.RBFKernel()(torch.randn(3, 5, 2), last_dim_is_batch=True)
+        for dim in range(3):
+            res = kernel_tensor.unsqueeze(dim)
+            expected = kernel_tensor.to_dense().unsqueeze(dim)
+            self.assertEqual(res.shape, expected.shape)
+            self.assertAllClose(res.to_dense(), expected)
