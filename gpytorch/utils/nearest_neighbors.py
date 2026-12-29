@@ -106,7 +106,7 @@ class NNUtil(Module):
         test_x = self._expand_and_check_shape(test_x)
 
         test_n = test_x.shape[-2]
-        test_x = test_x.view(-1, test_n, self.dim)
+        test_x = test_x.reshape(-1, test_n, self.dim)
         nn_idx = torch.empty(self.batch_shape.numel(), test_n, k, dtype=torch.int64, device=test_x.device)
 
         with torch.no_grad():
@@ -115,7 +115,9 @@ class NNUtil(Module):
                     raise RuntimeError("The nearest neighbor set has not been defined. First call `set_nn_idx`")
 
                 for i in range(self.batch_shape.numel()):
-                    nn_idx_i = torch.from_numpy(self.train_neighbors[i].kneighbors(test_x[i].cpu().numpy())[1][..., :k])
+                    nn_idx_i = torch.from_numpy(
+                        self.train_neighbors[i].kneighbors(test_x[i].cpu().numpy(), n_neighbors=k)[1]
+                    )
                     nn_idx[i] = nn_idx_i.long().to(test_x.device)
             else:
 
@@ -141,13 +143,13 @@ class NNUtil(Module):
 
                 from sklearn.neighbors import NearestNeighbors
 
-                train_x = train_x.view(-1, self.train_n, self.dim)
+                train_x = train_x.reshape(-1, self.train_n, self.dim)
 
                 for i in range(self.batch_shape.numel()):
                     x = train_x[i].cpu().numpy()
                     self.train_neighbors.append(NearestNeighbors(n_neighbors=self.k, algorithm="auto").fit(x))
             elif self.nnlib == "faiss":
-                train_x = train_x.view(-1, self.train_n, self.dim)
+                train_x = train_x.reshape(-1, self.train_n, self.dim)
                 for i in range(self.batch_shape.numel()):
                     self.index[i].reset()
                     self.index[i].add(train_x[i])
@@ -167,7 +169,7 @@ class NNUtil(Module):
         assert self.k < N, f"k should be smaller than number of data, but got k = {self.k}, number of data = {N}."
 
         nn_idx = torch.empty(self.batch_shape.numel(), N - self.k, self.k, dtype=torch.int64)
-        x_np = x.view(-1, N, self.dim).data.float().cpu().numpy()
+        x_np = x.reshape(-1, N, self.dim).data.float().cpu().numpy()
 
         if self.nnlib == "faiss":
             from faiss import IndexFlatL2

@@ -17,20 +17,24 @@ def cached(method=None, name=None, ignore_args=False):
         return _cached(method=method, name=name)
 
 
+def _serialize_kwargs(kwargs):
+    return pickle.dumps(sorted(kwargs.items()))
+
+
 def add_to_cache(obj, name, val, *args, **kwargs):
     """Add a result to the cache of an object (honoring calling args)."""
-    return _add_to_cache(obj, name, val, *args, kwargs_pkl=pickle.dumps(kwargs))
+    return _add_to_cache(obj, name, val, *args, kwargs_pkl=_serialize_kwargs(kwargs))
 
 
 def get_from_cache(obj, name, *args, **kwargs):
     """Get an item from the cache (honoring calling args)."""
-    return _get_from_cache(obj, name, *args, kwargs_pkl=pickle.dumps(kwargs))
+    return _get_from_cache(obj, name, *args, kwargs_pkl=_serialize_kwargs(kwargs))
 
 
 def pop_from_cache(obj, name, *args, **kwargs):
     """Pop an item from the cache (honoring calling args)."""
     try:
-        return obj._memoize_cache.pop((name, args, pickle.dumps(kwargs)))
+        return obj._memoize_cache.pop((name, args, _serialize_kwargs(kwargs)))
     except (KeyError, AttributeError):
         raise CachingError(f"Object does not have item {name} stored in cache.")
 
@@ -75,7 +79,7 @@ def _cached(method=None, name=None):
     @functools.wraps(method)
     def g(self, *args, **kwargs):
         cache_name = name if name is not None else method.__qualname__
-        kwargs_pkl = pickle.dumps(kwargs)
+        kwargs_pkl = _serialize_kwargs(kwargs)
         if not _is_in_cache(self, cache_name, *args, kwargs_pkl=kwargs_pkl):
             return _add_to_cache(self, cache_name, method(self, *args, **kwargs), *args, kwargs_pkl=kwargs_pkl)
         return _get_from_cache(self, cache_name, *args, kwargs_pkl=kwargs_pkl)
@@ -142,4 +146,6 @@ def _is_in_cache_ignore_args(obj, name):
 
 def _is_in_cache_ignore_all_args(obj, name):
     """checks if item is in cache by name."""
-    return hasattr(obj, "_memoize_cache") and name in [x[0] for x in obj._memoize_cache.keys()]
+    return hasattr(obj, "_memoize_cache") and any(
+        k == name or (isinstance(k, tuple) and len(k) > 0 and k[0] == name) for k in obj._memoize_cache.keys()
+    )
