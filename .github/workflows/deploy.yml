@@ -36,10 +36,14 @@ jobs:
   deploy_conda:
     runs-on: ubuntu-latest
     needs: run_test_suite
+    defaults:
+      run:
+        shell: bash -el {0}  # Login shell is required to activate the conda environment
     steps:
     - uses: actions/checkout@v5
-    - uses: conda-incubator/setup-miniconda@v3
+    - uses: conda-incubator/setup-miniconda@v4
       with:
+        miniforge-version: latest
         auto-update-conda: false
         python-version: "3.11"
     - name: Install dependencies
