@@ -6,6 +6,7 @@ import warnings
 from abc import abstractmethod
 from collections.abc import Callable, Iterable
 from copy import deepcopy
+from typing import Any
 
 import torch
 from linear_operator import to_dense, to_linear_operator
@@ -79,6 +80,40 @@ class Distance(torch.nn.Module):
     def _dist(self, x1, x2, x1_eq_x2=False, postprocess=False):
         res = dist(x1, x2, x1_eq_x2=x1_eq_x2)
         return self._postprocess(res) if postprocess else res
+
+
+def _align_batch_index(index: Any, batch_ndim: int, sub_batch_ndim: int) -> Any:
+    r"""
+    Convert an index of the batch shape of a composite kernel to an index of a sub-kernel with fewer batch dimensions.
+
+    The batch shapes broadcast, so the sub-kernel only has the trailing batch dimensions of the composite kernel.
+
+    :param index: Index of the batch dimensions of the composite kernel.
+    :param batch_ndim: Number of batch dimensions of the composite kernel.
+    :param sub_batch_ndim: Number of batch dimensions of the sub-kernel.
+    """
+    if sub_batch_ndim == 0 or sub_batch_ndim >= batch_ndim:
+        return index
+    index = index if isinstance(index, tuple) else (index,)
+    dims = [
+        0 if idx is None or idx is Ellipsis else idx.dim() if torch.is_tensor(idx) and idx.dtype == torch.bool else 1
+        for idx in index
+    ]
+    num_missing = batch_ndim - sum(dims)
+    if num_missing < 0:
+        raise IndexError(f"Too many indices: {sum(dims)} batch dimensions were indexed, but there are {batch_ndim}.")
+    ellipsis_pos = next((i for i, idx in enumerate(index) if idx is Ellipsis), len(index))
+    index = index[:ellipsis_pos] + (slice(None),) * num_missing + index[ellipsis_pos + 1 :]
+    # Drop the entries of the leading batch dimensions, which the sub-kernel does not have
+    num_dropped = 0
+    for i, idx in enumerate(index):
+        if num_dropped == batch_ndim - sub_batch_ndim:
+            return index[i:]
+        if idx is not None:
+            num_dropped += idx.dim() if torch.is_tensor(idx) and idx.dtype == torch.bool else 1
+        if num_dropped > batch_ndim - sub_batch_ndim:
+            raise IndexError("A boolean mask cannot span batch dimensions that a sub-kernel does not have.")
+    return index
 
 
 class Kernel(Module):
@@ -392,6 +427,9 @@ class Kernel(Module):
 
         # Reshape the buffers of the kernel
         for buffr_name, buffr in self.named_buffers(recurse=False):
+            # active_dims indexes the input features, so it has no batch dimensions
+            if buffr_name == "active_dims":
+                continue
             # For a given buffer, get the number of dimensions that do not correspond to the batch shape
             non_batch_shape = buffr.shape[len(orig_batch_shape) :]
             new_buffer_shape = torch.Size([*new_batch_shape, *non_batch_shape])
@@ -564,27 +602,52 @@ class Kernel(Module):
         if len(self.batch_shape) == 0:
             return self
 
-        new_kernel = deepcopy(self)
         # Process the index
         index = index if isinstance(index, tuple) else (index,)
+        num_ellipses = sum(idx is Ellipsis for idx in index)
+        if num_ellipses > 1:
+            raise IndexError("An index can only have a single ellipsis ('...')")
+        # The index applies to the leading dimensions of the parameters, which are followed by non-batch
+        # dimensions (e.g. lengthscale is batch_shape x 1 x d). So indexing more dimensions than the batch
+        # dimensions would silently index the non-batch dimensions instead of raising an IndexError.
+        num_indexed_dims = sum(
+            idx.dim() if torch.is_tensor(idx) and idx.dtype == torch.bool else 1
+            for idx in index
+            if idx is not None and idx is not Ellipsis
+        )
+        if num_indexed_dims > len(self.batch_shape):
+            raise IndexError(
+                f"Too many indices for a kernel with batch_shape {self.batch_shape}: "
+                f"{num_indexed_dims} batch dimensions were indexed."
+            )
+        param_index = index
+        if num_ellipses == 1:
+            ellipsis_pos = next(i for i, idx in enumerate(index) if idx is Ellipsis)
+            num_ellipsis_dims = len(self.batch_shape) - num_indexed_dims
+            param_index = index[:ellipsis_pos] + (slice(None),) * num_ellipsis_dims + index[ellipsis_pos + 1 :]
 
+        new_kernel = deepcopy(self)
         for param_name, param in self.named_parameters(recurse=False):
             new_param = new_kernel.__getattr__(param_name)
-            new_param.data = new_param.__getitem__(index)
+            new_param.data = new_param.__getitem__(param_index)
             ndim_removed = len(param.shape) - len(new_param.shape)
             new_batch_shape_len = len(self.batch_shape) - ndim_removed
             new_kernel.batch_shape = new_param.shape[:new_batch_shape_len]
 
         for buffr_name, buffr in self.named_buffers(recurse=False):
+            # active_dims indexes the input features, so it has no batch dimensions
+            if buffr_name == "active_dims":
+                continue
             # For a given buffer, get the number of dimensions that do not correspond to the batch shape
             new_buffr = new_kernel.__getattr__(buffr_name)
-            new_buffr.data = new_buffr.__getitem__(index)
+            new_buffr.data = new_buffr.__getitem__(param_index)
             ndim_removed = len(buffr.shape) - len(new_buffr.shape)
             new_batch_shape_len = len(self.batch_shape) - ndim_removed
             new_kernel.batch_shape = new_buffr.shape[:new_batch_shape_len]
 
         for sub_module_name, sub_module in self.named_sub_kernels():
-            new_kernel.__setattr__(sub_module_name, sub_module.__getitem__(index))
+            sub_index = _align_batch_index(index, len(self.batch_shape), len(sub_module.batch_shape))
+            new_kernel.__setattr__(sub_module_name, sub_module.__getitem__(sub_index))
 
         return new_kernel
 
@@ -626,7 +689,8 @@ class AdditiveKernel(Kernel):
     def __getitem__(self, index) -> Kernel:
         new_kernel = deepcopy(self)
         for i, kernel in enumerate(self.kernels):
-            new_kernel.kernels[i] = kernel.__getitem__(index)
+            sub_index = _align_batch_index(index, len(self.batch_shape), len(kernel.batch_shape))
+            new_kernel.kernels[i] = kernel.__getitem__(sub_index)
 
         return new_kernel
 
@@ -683,6 +747,7 @@ class ProductKernel(Kernel):
     def __getitem__(self, index) -> Kernel:
         new_kernel = deepcopy(self)
         for i, kernel in enumerate(self.kernels):
-            new_kernel.kernels[i] = kernel.__getitem__(index)
+            sub_index = _align_batch_index(index, len(self.batch_shape), len(kernel.batch_shape))
+            new_kernel.kernels[i] = kernel.__getitem__(sub_index)
 
         return new_kernel
