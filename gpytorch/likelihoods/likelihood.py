@@ -421,6 +421,8 @@ class _OneDimensionalLikelihood(Likelihood, ABC):
     def log_marginal(
         self, observations: Tensor, function_dist: MultivariateNormal, *args: Any, **kwargs: Any
     ) -> Tensor:
-        prob_lambda = lambda function_samples: self.forward(function_samples).log_prob(observations).exp()
-        prob = self.quadrature(prob_lambda, function_dist)
-        return prob.log()
+        log_prob_lambda = lambda function_samples: self.forward(function_samples).log_prob(observations)
+        # Custom quadrature rules may only support the two-argument interface.
+        if type(self.quadrature) is not GaussHermiteQuadrature1D:
+            return self.quadrature(lambda x: log_prob_lambda(x).exp(), function_dist).log()
+        return self.quadrature(log_prob_lambda, function_dist, log_space=True)
