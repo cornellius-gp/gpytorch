@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import torch
 from linear_operator.utils.cholesky import psd_safe_cholesky
-from torch.distributions import constraints, LKJCholesky
+from torch.distributions import Beta, constraints, LKJCholesky
 from torch.nn import Module as TModule
 
 from .. import settings
@@ -33,6 +33,12 @@ class LKJCholeskyFactorPrior(Prior, LKJCholesky):
     def __init__(self, n, eta, validate_args=False, transform=None):
         TModule.__init__(self)
         LKJCholesky.__init__(self, dim=n, concentration=eta, validate_args=validate_args)
+        # The squared norm of row i > 0 (without the diagonal) follows Beta(i / 2, eta + (n - 1 - i) / 2).
+        # PyTorch uses i - 1 / 2 as the first parameter, which is wrong for i > 1.
+        # TODO: remove once the minimum PyTorch version has a fix for pytorch/pytorch#201656.
+        beta = self._beta
+        row = torch.arange(n, dtype=beta.concentration1.dtype, device=beta.concentration1.device).clamp(min=1)
+        self._beta = Beta((0.5 * row).expand_as(beta.concentration0), beta.concentration0)
         self.n = self.dim
         self.eta = self.concentration
         self._transform = transform
@@ -111,9 +117,15 @@ class LKJCovariancePrior(LKJPrior):
 
     def sample(self, sample_shape=torch.Size()):
         base_correlation = self.correlation_prior.sample(sample_shape)
-        marginal_sds = self.sd_prior.rsample(sample_shape)
-        # expand sds to have the same shape as the base correlation matrix
-        marginal_sds = marginal_sds.repeat(*[1] * len(sample_shape), self.correlation_prior.n)
+        n = self.correlation_prior.n
+        sample_shape = torch.Size(sample_shape)
+        if self.sd_prior.event_shape == torch.Size([n]):
+            marginal_sds = self.sd_prior.rsample(sample_shape)
+        else:
+            # A univariate sd_prior applies to each of the n standard deviations independently.
+            marginal_sds = self.sd_prior.rsample(sample_shape + torch.Size([n]))
+            marginal_sds = marginal_sds.reshape(sample_shape + torch.Size([n]) + self.sd_prior.batch_shape)
+            marginal_sds = marginal_sds.movedim(len(sample_shape), -1)
         marginal_sds = torch.diag_embed(marginal_sds)
         return marginal_sds.matmul(base_correlation).matmul(marginal_sds)
 
