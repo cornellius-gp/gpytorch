@@ -77,12 +77,12 @@ def scale_to_bounds(x, lower_bound, upper_bound):
     return x
 
 
-def choose_grid_size(train_inputs, ratio=1.0, kronecker_structure=True):
+def choose_grid_size(train_inputs: torch.Tensor, ratio: float = 1.0, kronecker_structure: bool = True) -> int:
     """
     Given some training inputs, determine a good grid size for KISS-GP.
 
-    :param x: the input data
-    :type x: torch.Tensor (... x n x d)
+    :param train_inputs: the input data
+    :type train_inputs: torch.Tensor (... x n x d)
     :param ratio: Amount of grid points per data point (default: 1.)
     :type ratio: float, optional
     :param kronecker_structure: Whether or not the model will use Kronecker structure in the grid
@@ -97,7 +97,8 @@ def choose_grid_size(train_inputs, ratio=1.0, kronecker_structure=True):
     if kronecker_structure:
         return int(ratio * math.pow(num_data, 1.0 / num_dim))
     else:
-        return ratio * num_data
+        # Match the Kronecker branch: grid sizes must be ints for create_grid / torch.linspace.
+        return int(ratio * num_data)
 
 
 def convert_legacy_grid(grid: torch.Tensor) -> list[torch.Tensor]:
