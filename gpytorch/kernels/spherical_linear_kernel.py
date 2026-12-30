@@ -51,8 +51,9 @@ class SphericalLinearKernel(Kernel):
         Used for centering and computing the global lengthscale.
     :param ard_num_dims: Set this if you want a separate lengthscale for each input
         dimension. It should be `d` if :math:`\mathbf{x_1}` is a `n x d` matrix. (Default: `None`.)
-    :param normalize_lengthscale: If True, constrain the ARD lengthscale vector to unit
-        L2 norm, thereby speeding up the optimization of hyperparameters. (Default: `False`.)
+    :param normalize_lengthscale: If True, use the square root of the softmax of the
+        ARD lengthscales in the kernel computation, giving the resulting vector unit
+        L2 norm. If False, use the lengthscales directly. (Default: `True`.)
     :param lengthscale_prior: Set this if you want to apply a prior to the
         lengthscale parameter. (Default: ``LogNormalPrior(loc=sqrt(2), scale=sqrt(3))``.)
     :param lengthscale_constraint: Set this if you want to apply a constraint
