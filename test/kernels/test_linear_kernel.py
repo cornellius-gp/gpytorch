@@ -32,6 +32,41 @@ class TestLinearKernel(unittest.TestCase, BaseKernelTestCase):
         actual = actual.diagonal(dim1=-1, dim2=-2)
         self.assertLess(torch.norm(res - actual), 1e-4)
 
+    def test_equal_inputs_have_independent_gradients(self) -> None:
+        kernel = self.create_kernel_no_ard().initialize(variance=1.0)
+        x1 = torch.tensor([[1.0], [2.0]], requires_grad=True)
+        x2 = x1.detach().clone().requires_grad_()
+
+        for diag in (False, True):
+            with self.subTest(diag=diag):
+                actual = kernel(x1, x2, diag=diag).to_dense()
+                expected = x1 @ x2.mT
+                if diag:
+                    expected = expected.diagonal()
+                actual_grads = torch.autograd.grad(actual.sum(), (x1, x2))
+                expected_grads = torch.autograd.grad(expected.sum(), (x1, x2))
+                torch.testing.assert_close(actual_grads, expected_grads)
+
+    def test_equal_inputs_have_independent_tangents(self) -> None:
+        kernel = self.create_kernel_no_ard().initialize(variance=1.0)
+        x = torch.tensor([[1.0], [2.0]])
+        direction = torch.tensor([[3.0], [4.0]])
+
+        with torch.no_grad():
+            _, tangent = torch.func.jvp(
+                lambda left, right: kernel(left, right).to_dense(),
+                (x, x.clone()),
+                (torch.zeros_like(x), direction),
+            )
+        torch.testing.assert_close(tangent, x @ direction.mT)
+
+    def test_vmap_rectangular(self) -> None:
+        kernel = self.create_kernel_no_ard().initialize(variance=1.0)
+        x1 = torch.randn(3, 4, 2)
+        x2 = torch.randn(3, 5, 2)
+        actual = torch.vmap(lambda a, b: kernel(a, b).to_dense())(x1, x2)
+        torch.testing.assert_close(actual, x1 @ x2.mT)
+
     def test_computes_linear_function_square(self):
         a = torch.tensor([[4, 1], [2, 0], [8, 3]], dtype=torch.float)
 
@@ -84,7 +119,7 @@ class TestLinearKernel(unittest.TestCase, BaseKernelTestCase):
         actual = actual.diagonal(dim1=-2, dim2=-1)
         self.assertLess(torch.norm(res - actual), 1e-4)
 
-    def _make_model(self, train_x, train_y):
+    def _make_model(self, train_x, train_y, *, clone_input: bool = False):
         class _Model(gpytorch.models.ExactGP):
             def __init__(self, train_x, train_y):
                 likelihood = gpytorch.likelihoods.GaussianLikelihood()
@@ -93,9 +128,27 @@ class TestLinearKernel(unittest.TestCase, BaseKernelTestCase):
                 self.covar_module = LinearKernel()
 
             def forward(self, x):
-                return gpytorch.distributions.MultivariateNormal(self.mean_module(x), self.covar_module(x))
+                covar = self.covar_module(x, x.clone()) if clone_input else self.covar_module(x)
+                return gpytorch.distributions.MultivariateNormal(self.mean_module(x), covar)
 
         return _Model(train_x, train_y)
+
+    def test_active_dims_preserve_shared_input_root(self) -> None:
+        x = torch.randn(5, 2, requires_grad=True)
+        kernel = LinearKernel(active_dims=[0])
+        actual = kernel(x, x).evaluate_kernel()
+        self.assertIsInstance(actual, type(kernel(x).evaluate_kernel()))
+
+    def test_prediction_with_cloned_input(self) -> None:
+        x = torch.linspace(-1, 1, 10, dtype=torch.double).view(5, 2).requires_grad_()
+        y = torch.linspace(0, 1, 5, dtype=torch.double)
+        test_x = x.detach()[:2]
+        reference = self._make_model(x, y).double().eval()
+        model = self._make_model(x, y, clone_input=True).double().eval()
+        expected = reference(test_x)
+        actual = model(test_x)
+        torch.testing.assert_close(actual.mean, expected.mean)
+        torch.testing.assert_close(actual.covariance_matrix, expected.covariance_matrix)
 
     def test_prediction_strategy_low_rank(self):
         train_x = torch.rand(20, 3)  # d=3 < n=20

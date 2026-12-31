@@ -40,6 +40,12 @@ def select_prediction_strategy(num_features, train_inputs, train_prior_dist, tra
     n = train_inputs[0].shape[-2]
     if num_features >= n:
         return DefaultPredictionStrategy(train_inputs, train_prior_dist, train_labels, likelihood)
+    # The feature-space cache requires a shared root, not two independent factors.
+    covar = train_prior_dist.lazy_covariance_matrix.evaluate_kernel()
+    if isinstance(covar, ConstantMulLinearOperator):
+        covar = covar.base_linear_op
+    if not isinstance(covar, RootLinearOperator):
+        return DefaultPredictionStrategy(train_inputs, train_prior_dist, train_labels, likelihood)
     return LinearPredictionStrategy(train_inputs, train_prior_dist, train_labels, likelihood)
 
 
