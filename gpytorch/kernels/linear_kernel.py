@@ -94,7 +94,16 @@ class LinearKernel(Kernel):
         if last_dim_is_batch:
             x1_ = x1_.transpose(-1, -2).unsqueeze(-1)
 
-        if x1.size() == x2.size() and torch.equal(x1, x2):
+        # Equal values can still have independent gradients in a cross-covariance.
+        needs_input_grad = torch.is_grad_enabled() and (x1.requires_grad or x2.requires_grad)
+        # Forward-mode tangents remain active even inside torch.no_grad().
+        if x1 is x2 or (
+            not needs_input_grad
+            and x1.size() == x2.size()
+            and torch.equal(x1, x2)
+            and torch.autograd.forward_ad.unpack_dual(x1).tangent is None
+            and torch.autograd.forward_ad.unpack_dual(x2).tangent is None
+        ):
             # Use RootLinearOperator when x1 == x2 for efficiency when composing
             # with other kernels
             n, d = x1.shape[-2:]

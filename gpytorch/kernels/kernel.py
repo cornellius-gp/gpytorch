@@ -489,7 +489,8 @@ class Kernel(Module):
                 DeprecationWarning,
             )
 
-        x1_, x2_ = x1, x2
+        # Reuse the transformed input for self-covariances, including explicit kernel(x, x).
+        x1_, x2_ = x1, None if x2 is x1 else x2
 
         # Select the active dimensions
         if self.active_dims is not None:
