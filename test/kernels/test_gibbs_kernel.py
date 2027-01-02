@@ -35,6 +35,11 @@ class MLPLengthscale(nn.Module):
         return torch.exp(self.net(x))
 
 
+class ExpLengthscale(nn.Module):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x[..., :1].exp()
+
+
 class TestGibbsKernel(BaseKernelTestCase, unittest.TestCase):
     def create_data_no_batch(self):
         return torch.randn(50, 10)
@@ -78,3 +83,21 @@ class TestGibbsKernel(BaseKernelTestCase, unittest.TestCase):
         for name, param in kernel.lengthscale_fn.named_parameters():
             self.assertIsNotNone(param.grad, f"No gradient for {name}")
             self.assertFalse(torch.all(param.grad == 0), f"Zero gradient for {name}")
+
+    def test_multidimensional_prefactor(self):
+        lfn = ExpLengthscale()
+        x1 = torch.linspace(-1, 1, 24).view(2, 4, 3).requires_grad_()
+        x2 = torch.tensor([[-0.2, 0.6, 0.3], [0.3, -0.1, -0.4]])
+
+        for D in (1, 2, 3):
+            kernel = GibbsKernel(lfn, active_dims=tuple(range(D)))
+            l1, l2 = lfn(x1), lfn(x2).mT
+            S = l1.square() + l2.square()
+            # One Gaussian overlap per coordinate, shaped (D, batch, n, m).
+            delta = (x1[..., None, :D] - x2[..., :D]).movedim(-1, 0)
+            factors = (2 * l1 * l2 / S).sqrt() * (-delta.square() / S).exp()
+            expected = factors.prod(0)
+            actual = kernel(x1, x2).to_dense()
+            self.assertAllClose(actual, expected)
+            self.assertAllClose(kernel(x1[0], x2, last_dim_is_batch=True).to_dense(), factors[:, 0])
+            self.assertAllClose(torch.autograd.grad(actual.sum(), x1)[0], torch.autograd.grad(expected.sum(), x1)[0])
